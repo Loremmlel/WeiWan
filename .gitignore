@@ -1,0 +1,7 @@
+target/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+apps/android/**/build/
+

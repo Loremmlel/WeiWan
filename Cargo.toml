@@ -1,0 +1,5 @@
+[workspace]
+resolver = "2"
+members = ["crates/weiwan-library", "crates/weiwan-playback", "apps/windows", "apps/ui-gallery"]
+exclude = ["crates/weiwan-android"]
+

@@ -1,0 +1,32 @@
+import { Theme } from "../shared/theme.slint";
+import { ActionButton, SearchField, SeekSlider, Label } from "../shared/components.slint";
+export { Theme }
+
+export component ComponentGallery inherits Window {
+    title: @tr("未完");
+    default-font-family: "Microsoft YaHei UI";
+    background: Theme.paper;
+    preferred-width: 860px; preferred-height: 560px;
+    in-out property <float> progress: 0.38;
+    out property <length> button-x: primary.absolute-position.x + primary.width / 2;
+    out property <length> button-y: primary.absolute-position.y + primary.height / 2;
+    out property <length> slider-x: slider.absolute-position.x + slider.width * 0.78;
+    out property <length> slider-y: slider.absolute-position.y + slider.height / 2;
+    public function focus-search() { empty-search.focus(); }
+    VerticalLayout {
+        x: 0px; y: 0px;
+        alignment: start; padding: Theme.mobile ? Theme.sp-4 : Theme.sp-6; spacing: Theme.sp-5;
+        Label { text: @tr("未完"); font-size: Theme.fs-display; font-weight: Theme.fw-strong; }
+        Rectangle { height: Theme.hairline; background: Theme.rule; }
+        Label { text: @tr("歌曲"); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
+        HorizontalLayout {
+            alignment: start; spacing: Theme.sp-2;
+            primary := ActionButton { label: @tr("播放全部"); primary: true; }
+            ActionButton { label: @tr("重试"); }
+            ActionButton { label: @tr("取消"); enabled: false; }
+        }
+        empty-search := SearchField { max-width: Theme.mobile ? root.width - 2 * Theme.sp-4 : 360px; }
+        SearchField { max-width: Theme.mobile ? root.width - 2 * Theme.sp-4 : 360px; query: @tr("夜に駆ける"); }
+        slider := SeekSlider { max-width: Theme.mobile ? root.width - 2 * Theme.sp-4 : 360px; value: root.progress; label: @tr("播放进度"); committed(v) => { root.progress = v; } }
+    }
+}

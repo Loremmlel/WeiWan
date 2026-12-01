@@ -1,0 +1,11 @@
+[package]
+name = "weiwan-library"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+lofty = "=0.25.5"
+
+[dev-dependencies]
+tempfile = "3"

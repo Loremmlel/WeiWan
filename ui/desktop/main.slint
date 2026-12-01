@@ -1,0 +1,216 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../shared/theme.slint";
+import { Label, ActionButton, SearchField, SeekSlider } from "../shared/components.slint";
+import { About } from "about.slint";
+export { Theme }
+
+export struct TrackData {
+    id: int, title: string, artist: string, album: string, time: string, glyph: string, tint: int, art: image,
+}
+
+component Cover inherits Rectangle {
+    in property <TrackData> track;
+    border-radius: Theme.r-sm; clip: true;
+    background: track.tint == 0 ? Theme.sage : track.tint == 1 ? Theme.sand : track.tint == 2 ? Theme.stone : Theme.clay;
+    if track.art.width == 0: Label {
+        text: root.track.glyph; color: Theme.muted; font-size: root.width * 0.4; horizontal-alignment: center;
+    }
+    if track.art.width > 0: Image { width: root.width; height: root.height; source: root.track.art; image-fit: cover; }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label; in property <image> icon;
+    in property <bool> selected; in property <bool> compact;
+    callback activated;
+    height: Theme.nav-height; border-radius: Theme.r-md;
+    background: selected ? Theme.selected : hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : transparent;
+    accessible-role: button; accessible-label: label; accessible-action-default => { activated(); }
+    Image {
+        x: root.compact ? (root.width - self.width) / 2 : Theme.sp-3;
+        width: Theme.icon-size; source: root.icon; colorize: root.selected ? Theme.accent-text : Theme.muted;
+    }
+    if !compact: Label { x: Theme.sp-3 * 2 + Theme.icon-size; width: parent.width - self.x; text: root.label; font-weight: root.selected ? Theme.fw-strong : Theme.fw-regular; }
+    FocusScope { key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.activated(); return accept; } return reject; } }
+    hit := TouchArea { clicked => { root.activated(); } }
+}
+
+component IconControl inherits Rectangle {
+    in property <image> icon; in property <string> label; in property <bool> enabled: true; in property <bool> primary;
+    callback activated;
+    accessible-role: button; accessible-label: label; accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { activated(); } }
+    width: primary ? 40px : Theme.nav-height; height: self.width; border-radius: self.width / 2;
+    background: primary && enabled ? (hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
+                (enabled && hit.has-hover ? Theme.hover : transparent);
+    Image {
+        width: Theme.icon-size; height: self.width; source: root.icon;
+        colorize: !root.enabled ? Theme.muted.transparentize(60%) : root.primary ? Theme.on-accent : Theme.ink;
+    }
+    FocusScope { enabled: root.enabled; key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.activated(); return accept; } return reject; } }
+    hit := TouchArea { enabled: root.enabled; clicked => { root.activated(); } }
+}
+
+component TableLine inherits Rectangle {
+    in property <bool> header; in property <bool> selected; in property <bool> current;
+    in property <TrackData> track; in property <int> number;
+    callback select; callback play;
+    private property <length> flex-width: root.width - 2 * Theme.sp-4 - 5 * Theme.sp-3 - 2 * Theme.sp-6 - Theme.sp-8;
+    height: header ? Theme.sp-6 : Theme.row-height;
+    accessible-role: list-item; accessible-label: track.title; accessible-action-default => { play(); }
+    background: selected ? Theme.selected : (!header && hit.has-hover ? Theme.hover : transparent);
+    border-radius: Theme.r-md;
+    HorizontalLayout {
+        padding-left: Theme.sp-4; padding-right: Theme.sp-4; spacing: Theme.sp-3;
+        Label { width: Theme.sp-6; text: root.header ? @tr("#") : root.number; horizontal-alignment: right; font-size: Theme.fs-caption; color: Theme.muted; }
+        Rectangle { width: Theme.sp-6; if !root.header: Cover { width: Theme.sp-6; height: self.width; track: root.track; } }
+        Label { width: root.flex-width * 0.46; text: root.header ? @tr("标题") : root.track.title; color: root.header ? Theme.muted : root.current ? Theme.accent-text : Theme.ink; font-size: root.header ? Theme.fs-caption : Theme.fs-body; }
+        Label { width: root.flex-width * 0.27; text: root.header ? @tr("歌手") : root.track.artist == "" ? @tr("未知歌手") : root.track.artist; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
+        Label { width: root.flex-width * 0.27; text: root.header ? @tr("专辑") : root.track.album == "" ? @tr("未知专辑") : root.track.album; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
+        Label { width: Theme.sp-8; text: root.header ? @tr("时长") : root.track.time; horizontal-alignment: right; color: Theme.muted; font-size: Theme.fs-caption; }
+    }
+    if header: Rectangle { y: root.height - self.height; height: Theme.hairline; background: Theme.rule; }
+    hit := TouchArea { enabled: !root.header; clicked => { root.select(); } double-clicked => { root.play(); } }
+}
+
+export component DesktopWindow inherits Window {
+    title: current-id < 0 ? @tr("未完") : current.title + " — " + @tr("未完");
+    min-width: 860px; min-height: 560px; preferred-width: 1200px; preferred-height: 760px;
+    default-font-family: "Microsoft YaHei UI"; background: Theme.paper;
+    in property <[TrackData]> songs;
+    in property <[[TrackData]]> grids;
+    in property <int> song-count; in property <int> album-count;
+    in-out property <string> query; in property <string> locator;
+    in-out property <int> page; // 0 songs, 1 albums, 2 about
+    in-out property <bool> search-open;
+    in property <int> library-state; // 0 ready, 1 scanning, 2 inaccessible
+    in property <bool> playing; in property <bool> problem;
+    in property <TrackData> current; in property <int> current-id: -1;
+    in property <float> fraction; in property <string> elapsed; in property <string> total;
+    in-out property <float> volume: 1; private property <float> previous-volume: 1;
+    in-out property <int> selected-id: -1;
+    private property <bool> compact: root.width < Theme.sidebar-breakpoint;
+    private property <length> sidebar: compact ? Theme.sp-8 : Theme.sidebar-width;
+    private property <length> available: root.width - sidebar - 2 * Theme.sp-6;
+    out property <int> columns: max(1, floor((available + Theme.sp-5) / (160px + Theme.sp-5)));
+    private property <length> tile: min(220px, (available - (columns - 1) * Theme.sp-5) / columns);
+    callback filter(string); callback resize-grid(int); callback cover-ready(int, image);
+    callback play-song(int); callback toggle-play(); callback skip(int); callback seek(float); callback volume-changed(float);
+    callback rescan();
+    changed columns => { resize-grid(columns); }
+    changed query => { filter(query); selected-id = -1; }
+    public function bench-scroll(index: int) { song-list.ensure-row-visible(index, ScrollBehavior.instant); }
+    public function open-search() {
+        page = 0; search-open = true;
+        if (compact) { compact-search.focus(); } else { search.focus(); }
+    }
+    FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "f" || e.text == "F")) { root.open-search(); return accept; }
+            if (e.text == Key.Return && root.selected-id >= 0) { root.play-song(root.selected-id); return accept; }
+            return reject;
+        }
+        Rectangle {
+            x: 0px; y: 0px; width: root.sidebar; height: root.height - Theme.player-height;
+            Rectangle { x: parent.width - self.width; width: Theme.hairline; background: Theme.rule; }
+            VerticalLayout {
+                x: Theme.sp-3; y: Theme.icon-size; width: parent.width - 2 * Theme.sp-3; alignment: start; spacing: Theme.sp-1;
+                if !root.compact: Label { height: Theme.sp-7; text: @tr("未完"); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
+                search := SearchField { visible: !root.compact; height: root.compact ? 0px : Theme.field-height; query <=> root.query; edited(q) => { root.page = 0; } }
+                if root.compact: NavItem { label: @tr("搜索"); icon: @image-url("../shared/icons/search.svg"); compact: true; activated => { root.open-search(); } }
+                if !root.compact: Rectangle { height: Theme.sp-3; }
+                if !root.compact: Label { height: 28px; text: @tr("音乐库"); color: Theme.muted; font-size: Theme.fs-caption; }
+                NavItem { label: @tr("歌曲"); icon: @image-url("../shared/icons/music.svg"); selected: root.page == 0; compact: root.compact; activated => { root.page = 0; root.query = ""; root.search-open = false; } }
+                NavItem { label: @tr("专辑"); icon: @image-url("../shared/icons/disc-3.svg"); selected: root.page == 1; compact: root.compact; activated => { root.page = 1; root.query = ""; root.search-open = false; } }
+            }
+            NavItem {
+                x: Theme.sp-3; y: parent.height - self.height - Theme.sp-3; width: parent.width - 2 * Theme.sp-3;
+                label: @tr("关于"); icon: @image-url("../shared/icons/info.svg"); selected: root.page == 2; compact: root.compact;
+                activated => { root.page = 2; }
+            }
+        }
+        content := Rectangle {
+            x: root.sidebar + Theme.sp-6; y: Theme.sp-6; width: root.available; height: root.height - Theme.player-height - self.y; clip: true;
+            if root.page == 2: About {}
+            VerticalLayout {
+                visible: root.page != 2;
+                padding-bottom: Theme.sp-2; spacing: Theme.sp-2;
+                Label { height: Theme.nav-height; font-size: Theme.fs-display; font-weight: Theme.fw-strong; text: root.page == 1 ? @tr("专辑") : root.query != "" ? @tr("搜索结果") : @tr("歌曲"); }
+                compact-search := SearchField { visible: root.compact && root.search-open; height: self.visible ? Theme.field-height : 0px; query <=> root.query; }
+                Label {
+                    height: Theme.icon-size; color: Theme.muted; font-size: Theme.fs-secondary;
+                    text: root.page == 1 ? @tr("{} 张专辑", root.album-count) : @tr("{} 首歌曲", root.song-count);
+                }
+                if root.page == 0 && root.song-count > 0: HorizontalLayout {
+                    alignment: start;
+                    ActionButton { label: @tr("播放全部"); primary: root.current-id < 0; activated => { root.play-song(root.songs[0].id); } }
+                }
+                if root.page == 0 && root.song-count > 0: TableLine { header: true; }
+                Rectangle { vertical-stretch: 1;
+                    song-list := ListView {
+                        visible: root.page == 0 && root.song-count > 0 && root.library-state == 0;
+                        horizontal-scrollbar-policy: always-off;
+                        for item[i] in root.songs: TableLine {
+                            track: item; number: i + 1; current: item.id == root.current-id; selected: item.id == root.selected-id;
+                            select => { root.selected-id = item.id; } play => { root.play-song(item.id); }
+                        }
+                    }
+                    if root.page == 1 && root.album-count > 0 && root.library-state == 0: ListView {
+                        horizontal-scrollbar-policy: always-off;
+                        for row in root.grids: Rectangle {
+                            height: root.tile + Theme.sp-7 + Theme.sp-6;
+                            for item[j] in row: Rectangle {
+                                x: j * (root.tile + Theme.sp-5); width: root.tile; y: 0px;
+                                Cover { y: 0px; width: root.tile; height: self.width; track: item; border-radius: Theme.r-md; }
+                                Label { x: 0px; y: root.tile + Theme.sp-2; width: root.tile; height: Theme.icon-size; text: item.album == "" ? @tr("未知专辑") : item.album; font-weight: Theme.fw-strong; }
+                                Label { x: 0px; y: root.tile + Theme.sp-2 + Theme.icon-size; width: root.tile; height: Theme.icon-size; text: item.artist == "" ? @tr("未知歌手") : item.artist; font-size: Theme.fs-secondary; color: Theme.muted; }
+                            }
+                        }
+                    }
+                    if root.song-count == 0 || root.library-state != 0: VerticalLayout {
+                        alignment: center; spacing: Theme.sp-2;
+                        HorizontalLayout { alignment: center; Image { height: Theme.sp-6; width: Theme.sp-6; source: root.library-state == 2 ? @image-url("../shared/icons/triangle-alert.svg") : @image-url("../shared/icons/music.svg"); colorize: root.library-state == 2 ? Theme.danger : Theme.muted; } }
+                        Label { horizontal-alignment: center; text: root.library-state == 2 ? @tr("无法访问文件夹") : root.library-state == 1 ? @tr("正在扫描") : root.query == "" ? @tr("还没有音乐") : @tr("没有找到结果"); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
+                        Label { horizontal-alignment: center; color: Theme.muted; text: root.query != "" ? @tr("试试其他关键词。") : root.library-state == 1 ? @tr("正在读取“{}”中的音乐。", root.locator) : root.library-state == 2 ? @tr("请确认“{}”可以访问，然后重试。", root.locator) : @tr("将歌曲放入“{}”后重新扫描。", root.locator); }
+                        if root.library-state != 1 && root.query == "": HorizontalLayout { alignment: center; ActionButton { label: @tr("重新扫描"); primary: true; activated => { root.rescan(); } } }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            x: 0px; y: root.height - Theme.player-height; height: Theme.player-height; width: root.width;
+            Rectangle { y: 0px; height: Theme.hairline; background: Theme.rule; }
+            HorizontalLayout {
+                padding-left: Theme.sp-4; padding-right: Theme.sp-4; spacing: Theme.sp-5;
+                HorizontalLayout {
+                    width: root.compact ? 220px : 280px; spacing: Theme.sp-3;
+                    if root.current-id >= 0: Rectangle { width: 52px; Cover { height: self.width; track: root.current; } }
+                    VerticalLayout {
+                        alignment: center;
+                        Label { min-width: 0px; text: root.current-id < 0 ? @tr("未在播放") : root.current.title; color: root.current-id < 0 ? Theme.muted : Theme.ink; font-weight: root.current-id < 0 ? Theme.fw-regular : Theme.fw-strong; }
+                        if root.current-id >= 0: Label { min-width: 0px; text: root.problem ? @tr("无法播放这首歌曲") : root.current.artist == "" ? @tr("未知歌手") : root.current.artist; color: root.problem ? Theme.danger : Theme.muted; font-size: Theme.fs-secondary; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center; horizontal-stretch: 1;
+                    HorizontalLayout {
+                        alignment: center; spacing: Theme.sp-4;
+                        IconControl { icon: @image-url("../shared/icons/skip-back.svg"); label: @tr("上一首"); enabled: root.current-id >= 0; activated => { root.skip(-1); } }
+                        IconControl { icon: root.playing ? @image-url("../shared/icons/pause.svg") : @image-url("../shared/icons/play.svg"); primary: true; label: root.playing ? @tr("暂停") : @tr("播放"); enabled: root.current-id >= 0; activated => { root.toggle-play(); } }
+                        IconControl { icon: @image-url("../shared/icons/skip-forward.svg"); label: @tr("下一首"); enabled: root.current-id >= 0; activated => { root.skip(1); } }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.sp-2;
+                        Label { width: Theme.row-height; text: root.elapsed; color: Theme.muted; font-size: Theme.fs-caption; horizontal-alignment: right; }
+                        SeekSlider { value: root.fraction; label: @tr("播放进度"); enabled: root.current-id >= 0; committed(v) => { root.seek(v); } }
+                        Label { width: Theme.row-height; text: root.total; color: Theme.muted; font-size: Theme.fs-caption; }
+                    }
+                }
+                HorizontalLayout {
+                    width: root.compact ? 120px : 280px; alignment: end; cross-axis-alignment: center; spacing: Theme.sp-2;
+                    IconControl { icon: root.volume > 0 ? @image-url("../shared/icons/volume-2.svg") : @image-url("../shared/icons/volume-x.svg"); label: @tr("静音"); activated => { if (root.volume > 0) { root.previous-volume = root.volume; root.volume = 0; } else { root.volume = root.previous-volume; } root.volume-changed(root.volume); } }
+                    if !root.compact: SeekSlider { width: 96px; value: root.volume; live: true; label: @tr("音量"); committed(v) => { root.volume = v; root.volume-changed(v); } }
+                }
+            }
+        }
+    }
+}

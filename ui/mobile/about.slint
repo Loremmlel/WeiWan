@@ -1,0 +1,12 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "../shared/theme.slint";
+import { ActionButton } from "../shared/components.slint";
+
+export component MobileAbout inherits VerticalLayout {
+    callback closed();
+    spacing: Theme.sp-4;
+    Text { text: @tr("关于"); color: Theme.ink; font-size: Theme.fs-display; }
+    Text { text: @tr("未完 · MIT License"); color: Theme.muted; font-size: Theme.fs-body; }
+    AboutSlint {}
+    ActionButton { label: @tr("返回"); activated => { root.closed(); } }
+}

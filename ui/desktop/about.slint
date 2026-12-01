@@ -1,0 +1,11 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "../shared/theme.slint";
+import { Label } from "../shared/components.slint";
+
+export component About inherits VerticalLayout {
+    alignment: start; spacing: Theme.sp-5;
+    Label { text: @tr("关于未完"); font-size: Theme.fs-display; font-weight: Theme.fw-strong; }
+    Label { text: @tr("未完 · Weiwan"); }
+    Label { text: @tr("源代码采用 MIT 许可证。"); color: Theme.muted; }
+    AboutSlint { width: 280px; height: 120px; }
+}
