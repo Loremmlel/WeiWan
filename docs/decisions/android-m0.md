@@ -18,7 +18,7 @@ adb install -r apps/android/build/outputs/apk/release/Weiwan-release.apk
 adb shell am start -n app.weiwan.player/.PlayerActivity
 ```
 
-模拟器构建把最后一个 Gradle 参数换为 `-Pabis=x86_64`。两份已构建的 APK 独立保存在 `apps/android/build/outputs/m0/`，均通过 Android SDK 的 `apksigner verify`。arm64-v8a 包为 20,289,158 字节（19.35 MiB），x86_64 包为 21,337,843 字节（20.35 MiB）。常规构建省略 `-Pm0Probe=true`，真实曲库没有压力夹具入口。
+模拟器构建把最后一个 Gradle 参数换为 `-Pabis=x86_64`。两份已构建的 APK 独立保存在 `apps/android/build/outputs/m0/`，均通过 Android SDK 的 `apksigner verify`。arm64-v8a 包为 20,302,850 字节（19.36 MiB），x86_64 包为 21,353,919 字节（20.36 MiB）。常规构建省略 `-Pm0Probe=true`，真实曲库没有压力夹具入口。
 
 ## 模拟器验证
 
@@ -27,8 +27,8 @@ adb shell am start -n app.weiwan.player/.PlayerActivity
 | 新系统存储授权 | API 34，Pixel 5 配置、Google APIs Play Store x86_64、1080×2340、440 dpi、手势导航。点“授予权限”进入本应用的“所有文件访问权限”页，切换开关后返回，两首 MP3、一首 FLAC 出现在歌曲列表。 |
 | 旧系统权限与字形 | API 29 的运行时 READ_EXTERNAL_STORAGE 弹框授权、撤销、重新授予后两首样本均可读。首版 API 29 中文显示方框，修复后对缺失脚本映射的系统字体集合补充系统 Noto Sans CJK 回退。汉字标签、歌曲标题和拼音候选均正常显示。 |
 | 真实读取 | API 34 的 `/sdcard/音乐/weiwan-m0/` 使用自生成音频；Service 读到第一首的 26 字节 `.lrc`、JPEG 文件头，UI 展示歌词，系统媒体卡显示封面。MP3 和 FLAC 均进入 Playing。 |
-| Activity 销毁与锁屏 | 播放中根页面按返回，系统 Activity 栈中该 Activity 消失，`PlaybackService` 仍为媒体前台服务。实际点击系统媒体卡的“下一首”从 M0 First 切到“你好”。息屏后系统媒体键切到 M0 Second，`headsethook` 暂停于 20,730 ms，再次发送后继续播放。唤醒后点系统媒体卡，重建的 Slint 窗口显示 M0 Second 和“暂停”。 |
-| 输入与返回 | API 34 的 Gboard 简体拼音键盘依次敲 nihao，候选栏点“你好”后搜索只剩一条。API 29 的 Fcitx5 0.1.3 也用同样操作从两首筛到“你好，世界”。从“关于”页向内滑动边缘，回到歌曲列表，根页面可通过系统返回退出 Activity。 |
+| Activity 销毁与锁屏 | 在 Activity 已销毁的 M0 初测中，实际点击系统媒体卡的“下一首”从 M0 First 切到“你好”。息屏后系统媒体键切到 M0 Second，`headsethook` 暂停于 20,730 ms，再次发送后继续播放。唤醒后点系统媒体卡，重建的 Slint 窗口显示 M0 Second 和“暂停”。 |
+| 输入与返回 | API 34 的 Gboard 简体拼音键盘依次敲 nihao，候选栏点“你好”后搜索只剩一条。API 29 的 Fcitx5 0.1.3 也用同样操作从两首筛到“你好，世界”。从“关于”页向内滑动边缘回到歌曲列表。根页返回将任务移到后台，API 34 复测观察到 Launcher 在前台、原 Activity 保留在任务历史，Service 的媒体通知与播放持续。 |
 | 系统显示 | API 34 键盘弹出时播放控制位于键盘上方。手势区、状态栏与内容之间有安全区留白。切换系统深色、字体 130% 后，列表、搜索框和按钮随之更新。截图在 `docs/screenshots/m0/android-*.png`。 |
 | 辅助技术 | API 34 上 UiAutomation 只读到五个原生容器，未暴露 Slint 播放按钮、搜索框和曲目。该模拟镜像未装 TalkBack；完整读屏属于 P1，届时需要接入可访问性节点或原生桥接，并使用实际 TalkBack 复验。 |
 
@@ -51,6 +51,25 @@ API 34 上实际由系统媒体键连续下一首 70 次、上一首 48 次。�
 adb shell am force-stop app.weiwan.player
 adb shell am start -n app.weiwan.player/.PlayerActivity --ei m0.queueSize 10000 --ez m0.fullMirror true
 # 下一轮省略 --ez m0.fullMirror true 即为滑动窗口。
+```
+
+## M0 审查修订
+
+按钮命令在每次 JNI 调用后弹出 local frame，释放该命令生成的 Java 局部引用。已附着的线程确实可以长期保留局部引用；Android 8.0（API 26）起支持动态增长的引用表。审查所述「点击 512 次即在 API 26 溢出」与 Android 运行时文档有出入。[Android JNI 版本说明](https://developer.android.com/ndk/guides/jni-tips#unsupported-features)
+
+Media3 1.9.2 的默认 usage 已是 MEDIA，默认 content type 是 UNKNOWN。播放器现在显式声明 MUSIC，保留由 ExoPlayer 管理音频焦点的设置。媒体通知属于运行时通知权限的豁免范围，应用移除了 `POST_NOTIFICATIONS` 声明。[Media3 1.9.2 源码](https://github.com/androidx/media/blob/1.9.2/libraries/common/src/main/java/androidx/media3/common/AudioAttributes.java) · [媒体会话通知豁免](https://developer.android.com/develop/ui/compose/notifications/notification-permission#exemptions-media-sessions)
+
+选歌命令携带可见列表的版本。在工作线程准备镜像和播放器线程接受新队列时均核对版本，过期请求保留已有队列。滑窗操作的 JNI 调用和 JSON 转换移到工作线程，应用差量之前再核对镜像对象与当前媒体项。旧 Activity 退出时仅清理自己的唤醒器。常规构建关闭压力探针日志及为探针读取封面头的操作。
+
+Rust 单元测试覆盖空队列、短队列、满窗口、首尾与所有万项索引，并回归连续时间戳及含方括号的歌词。Kotlin 单元测试覆盖窗口向前、向后所有 1–64 项位移，以实际增删索引还原目标队列，同时检查重叠项从未移除。
+
+API 34 审查复测使用一首长 MP3 和一首 3 秒 FLAC。队尾自然结束后点一次播放，系统会话保持同一个队列项，从 0 ms 重新进入 Playing。两段连续时间戳后的“副歌 [Chorus]”完整显示在播放控制上方。130% 系统字号下的按钮和深色界面见 [API 34 截图](../screenshots/m0/android-api34-dark-font130.png)。
+
+异步滑窗复测中，退到后台仍可连续通过系统媒体键前进 70 次、后退 48 次。日志记录到逻辑项 57 时换窗到 `[25,90)`，项 32 时换回 `[0,65)`，最终项 22 继续播放。随后从最近任务划掉应用，系统事件日志确认 Activity 已销毁，媒体键仍能切至项 23。重新打开应用显示相同歌曲、歌词和播放状态。[恢复后的播放界面](../screenshots/m0/android-api34-restored.png)
+
+```powershell
+cargo test --locked --manifest-path crates/weiwan-android/Cargo.toml
+./apps/android/gradlew.bat -p apps/android testDebugUnitTest -x buildRust
 ```
 
 ## 真机补验

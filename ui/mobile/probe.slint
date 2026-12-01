@@ -22,7 +22,7 @@ export component MobileProbe inherits Window {
     public function handle-back() {
         if root.about { root.about = false; }
         else if root.query != "" { root.query = ""; root.search(""); }
-        else { root.command("finish", 0); }
+        else { root.command("background", 0); }
     }
     forward-focus: keys;
     keys := FocusScope {
@@ -66,7 +66,7 @@ export component MobileProbe inherits Window {
                     TouchArea { clicked => { root.command("select", idx); } }
                 }
             }
-            if root.playback-error: Text { text: @tr("无法播放此文件"); color: Theme.danger; font-size: Theme.fs-body; }
+            if root.playback-error: Text { text: @tr("无法播放这首歌曲"); color: Theme.danger; font-size: Theme.fs-body; }
             if root.current-title != "": VerticalLayout {
                 spacing: Theme.sp-2;
                 Text { text: root.current-title; color: Theme.ink; font-size: Theme.fs-body; overflow: elide; }

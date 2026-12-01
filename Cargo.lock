@@ -5372,6 +5372,8 @@ dependencies = [
 name = "weiwan-windows-app"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
+ "i-slint-backend-testing",
  "image",
  "slint",
  "slint-build",

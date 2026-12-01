@@ -8,10 +8,22 @@ fn decode(path: &Path) -> Result<()> {
     let mut convert = Converter::new(reader.rate, reader.channels, 48000, 2)?;
     let mut source_frames = 0usize;
     let mut output_frames = 0usize;
+    let mut signal = (reader.rate, reader.channels);
+    let mut frames_in_signal = 0usize;
+    let mut expected = 0usize;
+    let frames_at_48k =
+        |frames: usize, rate: u32| (frames as f64 * 48000.0 / f64::from(rate)).round() as usize;
     let mut peak = 0f32;
     while let Some(data) = reader.next_samples()? {
-        source_frames += data.len() / reader.channels;
-        let out = convert.convert(&data)?;
+        if signal != (reader.rate, reader.channels) {
+            expected += frames_at_48k(frames_in_signal, signal.0);
+            frames_in_signal = 0;
+            signal = (reader.rate, reader.channels);
+        }
+        let frames = data.len() / reader.channels;
+        source_frames += frames;
+        frames_in_signal += frames;
+        let out = convert.convert_packet(reader.rate, reader.channels, &data)?;
         ensure!(out.iter().all(|v| v.is_finite()), "invalid PCM");
         for value in &out {
             peak = peak.max(value.abs());
@@ -19,7 +31,7 @@ fn decode(path: &Path) -> Result<()> {
         output_frames += out.len() / 2;
     }
     output_frames += convert.finish()?.len() / 2;
-    let expected = (source_frames as f64 * 48000.0 / f64::from(reader.rate)).round() as usize;
+    expected += frames_at_48k(frames_in_signal, signal.0);
     ensure!(
         expected == output_frames && expected > 0,
         "wrong decoded duration"

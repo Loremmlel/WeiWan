@@ -64,3 +64,16 @@ cargo run -p weiwan-playback --release --example audio-probe -- route <时长超
 ```powershell
 ffmpeg -f lavfi -i "sine=frequency=330:duration=1.5:sample_rate=44100" -af volume=0.15 -ac 2 -c:a pcm_s16le "$env:TEMP/weiwan-441.wav"
 ```
+
+## 审查修复与回归
+
+播放命令排队时，界面可立即读到新歌曲的加载状态或新跳转位置。只有最后一次请求的确认才能结束这个等待状态，恢复播放时也会等待输出线程确认。跳转先准备新读取器和输出流；若目标位置不可达，旧会话维持原有的播放或暂停状态。
+
+解码器允许跳过至多八个连续坏包，遇到后续有效帧即继续。拼接 Ogg 到达新逻辑流时，重新选择轨道和解码器，并在采样率或声道改变时排空旧重采样器。仓库中的两个静音 Ogg/FLAC 测试片段各长 100 ms；拼接后首段 44.1 kHz 单声道的 4,410 帧与后段 48 kHz 立体声的 4,800 帧均能读出，合计输出 9,600 个 48 kHz 双声道帧。
+
+```powershell
+cargo test --locked -p weiwan-playback
+cargo test --locked -p weiwan-playback --test windows_player -- --ignored
+```
+
+第二条命令在现有默认 WASAPI 端点播放两秒静音。测试用另一个较短文件替换待重新打开的路径，分别在暂停和播放时触发一次真实的越界跳转，检查原会话的端点、进度和自然结束状态。系统默认输出保持原设置。

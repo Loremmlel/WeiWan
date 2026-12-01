@@ -40,19 +40,42 @@ pub struct PlaybackState {
 }
 
 pub(crate) enum Command {
-    Open(PathBuf),
-    Pause(bool),
-    Seek(Duration),
-    Stop,
+    Open(u64, PathBuf),
+    Pause(u64, bool),
+    Seek(u64, Duration),
+    Stop(u64),
     Shutdown,
     DefaultChanged,
     Disconnected(String),
+}
+
+#[derive(Clone, Copy)]
+enum Pending {
+    Open,
+    Seek(Duration),
+    Stop,
+    Pause,
+}
+
+#[derive(Default)]
+struct Requests {
+    serial: u64,
+    pending: Option<Pending>,
+}
+
+impl Requests {
+    fn finish(&mut self, serial: u64) {
+        if self.serial == serial {
+            self.pending = None;
+        }
+    }
 }
 
 struct Handle {
     sender: Sender<Command>,
     state: Arc<Mutex<PlaybackState>>,
     volume: Arc<AtomicU32>,
+    requests: Arc<Mutex<Requests>>,
 }
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -72,16 +95,19 @@ impl Player {
         let (tx, rx) = mpsc::channel();
         let state = Arc::new(Mutex::new(PlaybackState::default()));
         let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let requests = Arc::new(Mutex::new(Requests::default()));
         let handle = Handle {
             sender: tx.clone(),
             state: state.clone(),
             volume: volume.clone(),
+            requests: requests.clone(),
         };
         thread::spawn(move || {
             let monitor = Monitor::new(tx);
             Worker {
                 state,
                 volume,
+                requests,
                 monitor,
                 path: None,
                 session: None,
@@ -91,16 +117,27 @@ impl Player {
         Self(Arc::new(handle))
     }
     pub fn open(&self, path: PathBuf) {
-        let _ = self.0.sender.send(Command::Open(path));
+        self.request(Pending::Open, |serial| Command::Open(serial, path));
     }
     pub fn set_paused(&self, paused: bool) {
-        let _ = self.0.sender.send(Command::Pause(paused));
+        self.request(Pending::Pause, |serial| Command::Pause(serial, paused));
     }
     pub fn seek(&self, to: Duration) {
-        let _ = self.0.sender.send(Command::Seek(to));
+        self.request(Pending::Seek(to), |serial| Command::Seek(serial, to));
     }
     pub fn stop(&self) {
-        let _ = self.0.sender.send(Command::Stop);
+        self.request(Pending::Stop, Command::Stop);
+    }
+    fn request(&self, pending: Pending, command: impl FnOnce(u64) -> Command) {
+        let mut requests = self.0.requests.lock().unwrap();
+        requests.serial = requests.serial.wrapping_add(1);
+        if self.0.sender.send(command(requests.serial)).is_ok() {
+            // A pause/resume queued behind a seek still displays that seek target.
+            requests.pending = Some(match (pending, requests.pending) {
+                (Pending::Pause, Some(previous @ (Pending::Seek(_) | Pending::Open))) => previous,
+                _ => pending,
+            });
+        }
     }
     pub fn set_volume(&self, slider: f32) {
         if slider.is_finite() {
@@ -109,13 +146,31 @@ impl Player {
         }
     }
     pub fn state(&self) -> PlaybackState {
-        self.0.state.lock().unwrap().clone()
+        let requests = self.0.requests.lock().unwrap();
+        match requests.pending {
+            Some(Pending::Open) => PlaybackState {
+                status: Status::Loading,
+                ..Default::default()
+            },
+            Some(pending @ (Pending::Seek(_) | Pending::Pause)) => {
+                let mut state = self.0.state.lock().unwrap().clone();
+                state.status = Status::Loading;
+                state.error = None;
+                if let Pending::Seek(to) = pending {
+                    state.position = to;
+                }
+                state
+            }
+            Some(Pending::Stop) => PlaybackState::default(),
+            None => self.0.state.lock().unwrap().clone(),
+        }
     }
 }
 
 struct Worker {
     state: Arc<Mutex<PlaybackState>>,
     volume: Arc<AtomicU32>,
+    requests: Arc<Mutex<Requests>>,
     monitor: windows::core::Result<Monitor>,
     path: Option<PathBuf>,
     session: Option<Session>,
@@ -141,6 +196,15 @@ impl Worker {
             if matches!(result, Some(Command::Shutdown)) {
                 break;
             }
+            let completed = match &result {
+                Some(
+                    Command::Open(id, _)
+                    | Command::Seek(id, _)
+                    | Command::Pause(id, _)
+                    | Command::Stop(id),
+                ) => Some(*id),
+                _ => None,
+            };
             let action = match result {
                 Some(c) => self.command(c),
                 None => self.pump(),
@@ -160,6 +224,9 @@ impl Worker {
                     .into(),
                 );
             }
+            if let Some(serial) = completed {
+                self.requests.lock().unwrap().finish(serial);
+            }
         }
     }
 
@@ -169,7 +236,8 @@ impl Worker {
         }
         let state = self.state.lock().unwrap().clone();
         match cmd {
-            Command::Open(path) => {
+            Command::Open(_, path) => {
+                self.session = None;
                 self.path = Some(path);
                 *self.state.lock().unwrap() = PlaybackState {
                     status: Status::Loading,
@@ -177,25 +245,32 @@ impl Worker {
                 };
                 self.rebuild(Duration::ZERO, false)?;
             }
-            Command::Seek(to) if self.path.is_some() => {
+            Command::Seek(_, to) if self.path.is_some() => {
                 let paused = state.status != Status::Playing;
                 if state.duration.is_some_and(|d| to >= d) {
                     self.session = None;
                     let mut st = self.state.lock().unwrap();
                     st.position = st.duration.unwrap();
                     st.status = Status::Ended;
-                } else {
-                    self.rebuild(to, paused)?;
+                    st.error = None;
+                } else if let Err(error) = self.rebuild(to, paused) {
+                    if self.session.is_none() {
+                        return Err(error);
+                    }
+                    eprintln!("Weiwan seek: {error:#}");
+                    self.state.lock().unwrap().error = Some("无法跳转到这个位置".into());
                 }
             }
-            Command::Pause(paused) if self.path.is_some() => {
+            Command::Pause(_, paused) if self.path.is_some() => {
                 if let Some(current) = &self.session {
                     if paused {
                         current.stream.pause()?;
                     } else {
                         current.stream.play()?;
                     }
-                    self.state.lock().unwrap().status = if paused {
+                    let mut state = self.state.lock().unwrap();
+                    state.error = None;
+                    state.status = if paused {
                         Status::Paused
                     } else {
                         Status::Playing
@@ -209,7 +284,7 @@ impl Worker {
                     self.rebuild(at, false)?;
                 }
             }
-            Command::Stop => {
+            Command::Stop(_) => {
                 self.session = None;
                 self.path = None;
                 *self.state.lock().unwrap() = PlaybackState::default();
@@ -243,12 +318,10 @@ impl Worker {
     }
 
     fn rebuild(&mut self, at: Duration, paused: bool) -> Result<()> {
-        self.session = None;
         let mut reader = AudioReader::open(self.path.as_ref().unwrap())?;
         if !at.is_zero() {
             reader.seek(at)?;
         }
-        let duration = reader.duration;
         let endpoint_id = self
             .monitor
             .as_ref()
@@ -260,7 +333,15 @@ impl Worker {
             Session::new(reader, at, self.volume.clone(), endpoint_id).context(OutputError)?;
         session.fill()?;
         if !paused {
-            session.stream.play().context(OutputError)?;
+            if let Some(old) = &self.session {
+                old.stream.pause().context(OutputError)?;
+            }
+            if let Err(error) = session.stream.play() {
+                if let Some(old) = &self.session {
+                    old.stream.play().context(OutputError)?;
+                }
+                return Err(error).context(OutputError);
+            }
         }
         *self.state.lock().unwrap() = PlaybackState {
             status: if paused {
@@ -269,7 +350,7 @@ impl Worker {
                 Status::Playing
             },
             position: at,
-            duration,
+            duration: session.reader.duration,
             error: None,
             output_id: Some(session.endpoint_id.clone()),
             output_rate: Some(session.rate),
@@ -280,19 +361,21 @@ impl Worker {
 
     fn pump(&mut self) -> Result<()> {
         let session = self.session.as_mut().unwrap();
-        let position = session.position();
-        self.state.lock().unwrap().position = position;
         if session.failed.load(Relaxed) {
             self.disconnected();
             return Ok(());
         }
         session.fill()?;
+        let mut state = self.state.lock().unwrap();
+        state.position = session.position();
+        state.duration = session.reader.duration;
         if session.eof
             && session.pending.is_empty()
             && session.presented.load(Relaxed) == session.sent
         {
             self.session = None;
-            self.state.lock().unwrap().status = Status::Ended;
+            state.status = Status::Ended;
+            state.error = None;
         }
         Ok(())
     }
@@ -401,7 +484,11 @@ impl Session {
                 break;
             }
             self.pending = match self.reader.next_samples()? {
-                Some(samples) => self.converter.convert(&samples)?,
+                Some(samples) => self.converter.convert_packet(
+                    self.reader.rate,
+                    self.reader.channels,
+                    &samples,
+                )?,
                 None => {
                     self.eof = true;
                     self.converter.finish()?
@@ -460,4 +547,66 @@ fn build_stream<T: SizedSample + FromSample<f32>>(
         },
         None,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_latest_request_can_expose_terminal_state_or_finish_a_seek() {
+        let (sender, rx) = mpsc::channel();
+        let requests = Arc::new(Mutex::new(Requests::default()));
+        let state = Arc::new(Mutex::new(PlaybackState {
+            status: Status::Ended,
+            position: Duration::from_secs(10),
+            duration: Some(Duration::from_secs(10)),
+            ..Default::default()
+        }));
+        let player = Player(Arc::new(Handle {
+            sender,
+            state: state.clone(),
+            requests: requests.clone(),
+            volume: Arc::default(),
+        }));
+        // Hold the worker queue stalled while the UI polls or the previous item completes.
+        player.open("next.wav".into());
+        assert_eq!(player.state().status, Status::Loading);
+        let Command::Open(open, _) = rx.recv().unwrap() else {
+            panic!("expected open")
+        };
+        let target = Duration::from_secs(3);
+        player.seek(target);
+        let Command::Seek(seek, _) = rx.recv().unwrap() else {
+            panic!("expected seek")
+        };
+        state.lock().unwrap().status = Status::Paused;
+        requests.lock().unwrap().finish(open);
+        let pending = player.state();
+        assert_eq!(
+            (pending.status, pending.position),
+            (Status::Loading, target)
+        );
+        assert_eq!(pending.duration, Some(Duration::from_secs(10)));
+        state.lock().unwrap().position = target;
+        requests.lock().unwrap().finish(seek);
+        assert_eq!(player.state().status, Status::Paused);
+        assert_eq!(player.state().position, target);
+        player.set_paused(false);
+        assert_eq!(player.state().status, Status::Loading);
+        let Command::Pause(resume, false) = rx.recv().unwrap() else {
+            panic!("expected resume")
+        };
+        state.lock().unwrap().status = Status::Playing;
+        requests.lock().unwrap().finish(resume);
+        assert_eq!(player.state().status, Status::Playing);
+        player.open("missing.wav".into());
+        let Command::Open(open, _) = rx.recv().unwrap() else {
+            panic!("expected open")
+        };
+        player.stop();
+        state.lock().unwrap().status = Status::Error;
+        requests.lock().unwrap().finish(open);
+        assert_eq!(player.state().status, Status::Idle);
+    }
 }

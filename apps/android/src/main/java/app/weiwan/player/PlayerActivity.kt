@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.window.OnBackInvokedDispatcher
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,7 +22,7 @@ import java.util.concurrent.Executors
 class PlayerActivity : NativeActivity() {
     private lateinit var connection: ListenableFuture<MediaController>
     private var controller: MediaController? = null
-    private var pendingIndex: Int? = null
+    private var pendingSelection: Pair<Int, Long>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,8 +36,8 @@ class PlayerActivity : NativeActivity() {
         connection.addListener({
             if (isDestroyed || isFinishing || connection.isCancelled) return@addListener
             controller = runCatching { connection.get() }.getOrNull()
-            pendingIndex?.let { select(it) }
-            pendingIndex = null
+            pendingSelection?.let { (index, version) -> select(index, version) }
+            pendingSelection = null
         }, { work -> runOnUiThread(work) })
     }
 
@@ -47,11 +48,15 @@ class PlayerActivity : NativeActivity() {
 
     override fun onStart() {
         super.onStart()
+        visibleActivity = this
         Native.visible(true)
     }
 
     override fun onStop() {
-        Native.visible(false)
+        if (visibleActivity === this) {
+            visibleActivity = null
+            Native.visible(false)
+        }
         super.onStop()
     }
 
@@ -83,7 +88,7 @@ class PlayerActivity : NativeActivity() {
     }
 
     // Called by Slint on its native activity thread.
-    fun command(name: String, index: Int) = runOnUiThread {
+    fun command(name: String, index: Int, libraryVersion: Long) = runOnUiThread {
         when (name) {
             "grant" -> if (Build.VERSION.SDK_INT >= 30) {
                 val appSettings = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -94,18 +99,25 @@ class PlayerActivity : NativeActivity() {
             } else requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
             "scan" -> if (granted()) scan() else syncConfiguration()
             "select" -> if (granted()) {
-                if (controller == null) pendingIndex = index else select(index)
+                if (controller == null) pendingSelection = index to libraryVersion else select(index, libraryVersion)
             } else syncConfiguration()
-            "toggle" -> controller?.let { if (it.playWhenReady) it.pause() else it.play() }
+            "toggle" -> controller?.let { player ->
+                when (player.playbackState) {
+                    Player.STATE_ENDED -> { player.seekToDefaultPosition(); player.play() }
+                    Player.STATE_IDLE -> { player.prepare(); player.play() }
+                    else -> if (player.isPlaying) player.pause() else player.play()
+                }
+            }
             "next" -> controller?.seekToNextMediaItem()
             "previous" -> controller?.seekToPreviousMediaItem()
-            "finish" -> finish()
+            "background" -> moveTaskToBack(true)
         }
     }
 
-    private fun select(index: Int) {
+    private fun select(index: Int, libraryVersion: Long) {
         val arguments = Bundle().apply {
             putInt("index", index)
+            putLong("libraryVersion", libraryVersion)
             if (BuildConfig.M0_PROBE) {
                 putInt("stressSize", intent.getIntExtra("m0.queueSize", 0))
                 putBoolean("full", intent.getBooleanExtra("m0.fullMirror", false))
@@ -121,6 +133,7 @@ class PlayerActivity : NativeActivity() {
     }
 
     companion object {
+        private var visibleActivity: PlayerActivity? = null
         private val scanner = Executors.newSingleThreadExecutor()
     }
 }

@@ -9,6 +9,7 @@ name = "Weiwan"
 path = "src/main.rs"
 
 [dependencies]
+futures-channel = "0.3"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 weiwan-library = { path = "../../crates/weiwan-library" }
@@ -16,3 +17,6 @@ weiwan-playback = { path = "../../crates/weiwan-playback" }
 
 [build-dependencies]
 slint-build = "=1.19.1"
+
+[dev-dependencies]
+i-slint-backend-testing = { version = "=1.19.1", default-features = false, features = ["renderer-software"] }

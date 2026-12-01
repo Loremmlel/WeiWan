@@ -2,7 +2,7 @@
 
 ## M0 · 技术可行性验证
 
-验证日期为 2026-12-01。Windows 的真实音乐目录固定为 `E:\音乐`。Android 按本次约定先验模拟器，实体手机与耳机单列补验。可运行的 Windows x64 程序位于 `target/release/Weiwan.exe`（18.38 MiB）。Android 两份开发签名 Release 包位于 `apps/android/build/outputs/m0/`，arm64-v8a 为 19.35 MiB，x86_64 为 20.35 MiB。
+验证日期为 2026-12-01。Windows 的真实音乐目录固定为 `E:\音乐`。Android 按本次约定先验模拟器，实体手机与耳机单列补验。可运行的 Windows x64 程序位于 `target/release/Weiwan.exe`，Android 两份开发签名 Release 包位于 `apps/android/build/outputs/m0/`。首轮 M0 产物分别为 18.38 MiB（Windows）、19.35 MiB（arm64-v8a）与 20.35 MiB（x86_64）。
 
 | 验收项 | 记录 |
 | --- | --- |
@@ -32,7 +32,18 @@
 
 [运行说明](../README.md) 包含 Windows、Android、Gallery 和 Lint 命令。音频专项复验含真实设备切换步骤，Android 记录区分运行包、模拟器、实机与待验场景。
 
-Windows 工作区执行 `cargo test --locked --release --workspace`，5 项定向自动化测试通过。`cargo fmt --all -- --check`、`tools/ui-lint.ps1`、两个 Windows Release 入口的构建均通过。
+首轮 Windows 工作区执行 `cargo test --locked --release --workspace`，5 项定向自动化测试通过。
+
+### M0 审查修订
+
+- **曲库与重扫。** 根目录不可读时显示错误；后代目录不可读时继续扫描其他歌曲。Windows 使用实际拒绝读取的 ACL 和指向父目录的 junction 做回归。重扫复用播放器与封面线程，按路径保留仍存在的队列项及播放位置，当前文件消失时清空播放栏。旧封面任务的结果带有扫描版本。
+- **Windows 播放。** 开曲命令入队和工作线程开始处理之间，旧的队尾状态可能让 UI 多切一次；现在对外状态跟随最新请求。跳转失败可以继续使用原播放流。列表与网格缩略图分为 96 px、320 px。原内存数据保留为首轮基线，详见 [性能记录](performance.md)。
+- **Android。** 修复队尾重播、选歌与重扫并发、旧 Activity 清理、JNI 局部引用释放及歌词正文内的方括号。滑窗数据在后台准备后，主线程按队列版本与当前项校验再应用。根页面返回进入后台。当前 JNI 桥沿用 0.21.1，Slint 的 Android 后端使用 0.22.4，依赖统一留待后续升级。具体的模拟器复验与独立 Rust、Kotlin 测试命令见 [Android 记录](decisions/android-m0.md)。
+- **UI 与验收图片。** 离屏回归覆盖滑块按下与松开、列表和搜索框的 Enter、窄窗音量及焦点反馈。已刷新 108 张 Gallery 截图；Git 保留 3 张示例和 7 张模拟器实测图，其余 105 张由夹具按需生成。[Git 中的验收材料](../README.md#git-中的验收材料)
+
+Windows 复审补了两项离屏回归。开曲或跳转进入 Loading 时，播放按钮保留原图标并立即禁用，引擎确认状态后恢复。已有曲库进入重扫或目录失效状态时，歌曲列表、表头和“播放全部”一同隐藏。有当前歌曲时，“重新扫描”使用次按钮样式。
+
+修订后 Windows 工作区 17 项常规测试通过，另单独运行了 1 项需要实际 WASAPI 端点的静音集成测试。Android 独立的 2 项 Rust 测试与 1 项 Kotlin 滑窗测试通过。两个 Windows Release 入口、两种 Android ABI 均重新构建；工作区 Clippy（含所有测试目标）、两套 Rust 格式检查、UI Lint 与其回归样例均通过。
 
 ### 阶段结论与下一步
 

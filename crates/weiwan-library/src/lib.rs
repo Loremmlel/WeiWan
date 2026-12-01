@@ -29,18 +29,18 @@ pub fn scan(root: &Path) -> io::Result<Vec<TrackFile>> {
         let mut audio = Vec::new();
         let mut lyrics = HashMap::new();
         let mut covers = HashMap::new();
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(err) if directory == root => return Err(err),
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if kind.is_dir() {
-                #[cfg(windows)]
-                {
-                    use std::os::windows::fs::MetadataExt;
-                    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-                    if entry.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-                        continue;
-                    }
-                }
+                // DirEntry doesn't follow symlinks or Windows junctions. Cloud
+                // directories can be ordinary directories with a reparse tag.
                 directories.push(entry.path());
                 continue;
             }

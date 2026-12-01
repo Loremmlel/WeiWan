@@ -25,6 +25,10 @@ cargo build --locked --release -p weiwan-ui-gallery
 
 自动截图在内存中渲染，Windows 原生渲染基准在独立后台桌面运行。想手动查看 Gallery 时加 `--interactive`。
 
+### Git 中的验收材料
+
+保留源代码、Cargo 锁文件、Gradle Wrapper、测试夹具、阶段报告、三张 Gallery 示例和 Android 模拟器实测截图。其余 Gallery 图片用上面的 `--all` 命令生成；要还原 M0 截图目录，可将 `--out` 指向 `./docs/screenshots/m0`。EXE、APK、构建缓存和本地签名材料由根目录的 `.gitignore` 排除。
+
 ## Android
 
 从 `apps/android` 使用 Gradle Wrapper 构建。M0 的 Gradle 与 Rust 均采用 Release，测试包使用开发签名。手机使用 arm64-v8a，桌面 Android 模拟器可选 x86_64。

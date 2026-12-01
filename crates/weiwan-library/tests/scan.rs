@@ -64,3 +64,78 @@ fn distinguishes_empty_and_inaccessible_roots() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn directory_link_to_parent_is_not_traversed() -> io::Result<()> {
+    let root = tempdir()?;
+    let child = root.path().join("album");
+    fs::create_dir(&child)?;
+    fs::write(child.join("one.mp3"), [])?;
+    let link = child.join("back");
+    #[cfg(windows)]
+    {
+        // Junctions work on Windows without developer mode or elevation.
+        let result = std::process::Command::new("pwsh.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command",
+                "New-Item -ItemType Junction -Path $env:WEIWAN_TEST_LINK -Target $env:WEIWAN_TEST_ROOT -ErrorAction Stop | Out-Null"])
+            .env("WEIWAN_TEST_LINK", &link).env("WEIWAN_TEST_ROOT", root.path()).output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.path(), &link)?;
+    let tracks = scan(root.path())?;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].path, child.join("one.mp3"));
+    Ok(())
+}
+
+#[test]
+fn unreadable_subtree_keeps_accessible_siblings() -> io::Result<()> {
+    let root = tempdir()?;
+    let denied = root.path().join("denied");
+    fs::create_dir(&denied)?;
+    fs::write(denied.join("hidden.wav"), [])?;
+    fs::write(root.path().join("accessible.wav"), [])?;
+    #[cfg(windows)]
+    let set_access = |deny: bool| -> io::Result<()> {
+        let mut cmd = std::process::Command::new("icacls.exe");
+        cmd.arg(&denied);
+        if deny {
+            cmd.args(["/deny", "*S-1-1-0:(RD)"]);
+        } else {
+            cmd.args(["/remove:d", "*S-1-1-0"]);
+        }
+        let result = cmd.output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        Ok(())
+    };
+    #[cfg(unix)]
+    let set_access = |deny: bool| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            &denied,
+            fs::Permissions::from_mode(if deny { 0 } else { 0o700 }),
+        )
+    };
+    set_access(true)?;
+    let inaccessible = fs::read_dir(&denied).is_err();
+    let result = scan(root.path());
+    set_access(false)?;
+    #[cfg(unix)]
+    if !inaccessible {
+        return Ok(());
+    } // Privileged Unix test runners bypass mode bits.
+    assert!(inaccessible);
+    let tracks = result?;
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].title, "accessible");
+    Ok(())
+}

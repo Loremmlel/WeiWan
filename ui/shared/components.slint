@@ -7,6 +7,15 @@ export component Label inherits Text {
     overflow: elide;
 }
 
+export component FocusRing inherits Rectangle {
+    in property <length> corner: Theme.r-md;
+    in property <length> target-width;
+    in property <length> target-height;
+    x: -2 * Theme.focus-ring; y: self.x;
+    width: target-width - 2 * self.x; height: target-height - 2 * self.y;
+    border-radius: corner; border-color: Theme.accent-text; border-width: Theme.focus-ring;
+}
+
 export component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
@@ -17,18 +26,19 @@ export component ActionButton inherits Rectangle {
     accessible-enabled: enabled;
     accessible-action-default => { if (enabled) { activated(); } }
     forward-focus: keyboard;
-    height: Theme.button-height;
-    min-width: caption.preferred-width + 2 * Theme.button-padding;
-    border-radius: Theme.r-sm;
-    border-width: primary ? 0px : Theme.hairline;
-    border-color: enabled ? Theme.rule-strong : Theme.rule;
-    background: primary ? (!enabled ? Theme.rule : hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
+    height: Theme.button-target;
+    min-width: max(Theme.mobile ? Theme.sp-7 : 0px, caption.preferred-width + 2 * Theme.button-padding);
+    Rectangle {
+        width: root.width; height: Theme.button-height;
+        border-radius: Theme.r-sm; border-width: root.primary ? 0px : Theme.hairline;
+        border-color: root.enabled ? Theme.rule-strong : Theme.rule;
+        background: root.primary ? (!root.enabled ? Theme.rule : hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
                           (hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : transparent);
-    caption := Label {
-        text: root.label;
-        color: !root.enabled ? Theme.muted : root.primary ? Theme.on-accent : Theme.ink;
-        horizontal-alignment: center;
-        font-weight: Theme.fw-strong;
+        caption := Label {
+            text: root.label; color: !root.enabled ? Theme.muted : root.primary ? Theme.on-accent : Theme.ink;
+            horizontal-alignment: center; font-weight: Theme.fw-strong; font-size: Theme.button-font-size;
+        }
+        if keyboard.has-focus && Theme.keyboard-focus-visible: FocusRing { target-width: parent.width; target-height: parent.height; }
     }
     keyboard := FocusScope {
         enabled: root.enabled;
@@ -37,12 +47,11 @@ export component ActionButton inherits Rectangle {
             return reject;
         }
     }
-    if keyboard.has-focus: Rectangle {
-        x: -2 * Theme.focus-ring; y: self.x;
-        width: root.width - 2 * self.x; height: root.height - 2 * self.y;
-        border-radius: Theme.r-md; border-color: Theme.accent-text; border-width: Theme.focus-ring;
+    hit := TouchArea {
+        enabled: root.enabled;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { Theme.keyboard-focus-visible = false; } }
+        clicked => { root.activated(); }
     }
-    hit := TouchArea { enabled: root.enabled; clicked => { root.activated(); } }
 }
 
 export component SearchField inherits Rectangle {
@@ -66,7 +75,7 @@ export component SearchField inherits Rectangle {
         }
         if root.query == "" && !Theme.mobile: Label { text: @tr("Ctrl+F"); color: Theme.muted; font-size: Theme.fs-caption; }
         if root.query != "": Rectangle {
-            width: Theme.sp-5;
+            width: Theme.mobile ? Theme.sp-7 : Theme.sp-5;
             Image { width: Theme.sp-4; x: (parent.width - self.width) / 2; source: @image-url("icons/x.svg"); colorize: Theme.muted; }
             TouchArea { accessible-role: button; accessible-label: @tr("清除"); clicked => { root.query = ""; root.edited(""); editor.focus(); } }
         }
@@ -79,37 +88,57 @@ export component SeekSlider inherits Rectangle {
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> live;
+    in property <bool> vertical;
+    private property <bool> dragging;
     callback committed(float);
-    private property <float> drag: max(0, min(1, (hit.mouse-x - Theme.thumb-size / 2) / track.width));
-    private property <float> fraction: hit.pressed ? drag : max(0, min(1, value));
+    private property <float> drag: max(0, min(1, vertical ?
+        (root.height - hit.mouse-y - Theme.thumb-size / 2) / track.height :
+        (hit.mouse-x - Theme.thumb-size / 2) / track.width));
+    private property <float> fraction: dragging ? drag : max(0, min(1, value));
     accessible-role: slider; accessible-label: label; accessible-enabled: enabled;
     accessible-value: value * 100; accessible-value-minimum: 0; accessible-value-maximum: 100;
     accessible-action-increment => { if (enabled) { committed(min(1, value + step)); } }
     accessible-action-decrement => { if (enabled) { committed(max(0, value - step)); } }
     forward-focus: keys;
-    height: Theme.slider-height;
+    preferred-height: vertical ? Theme.sp-8 : Theme.slider-height;
+    min-height: Theme.slider-height;
     track := Rectangle {
-        x: Theme.thumb-size / 2; width: root.width - Theme.thumb-size;
-        height: Theme.sp-1; y: (root.height - self.height) / 2;
+        width: root.vertical ? Theme.sp-1 : root.width - Theme.thumb-size;
+        height: root.vertical ? root.height - Theme.thumb-size : Theme.sp-1;
         background: Theme.rule; border-radius: Theme.r-xs;
-        Rectangle { x: 0px; width: parent.width * root.fraction; background: Theme.accent; border-radius: Theme.r-xs; }
+        Rectangle {
+            x: 0px; y: root.vertical ? parent.height - self.height : 0px;
+            width: root.vertical ? parent.width : parent.width * root.fraction;
+            height: root.vertical ? parent.height * root.fraction : parent.height;
+            background: Theme.accent; border-radius: Theme.r-xs;
+        }
     }
     if root.enabled && (Theme.mobile || hit.has-hover || hit.pressed || keys.has-focus): Rectangle {
-        x: track.width * root.fraction; y: (root.height - self.height) / 2;
+        x: root.vertical ? (root.width - self.width) / 2 : track.width * root.fraction;
+        y: root.vertical ? track.height * (1 - root.fraction) : (root.height - self.height) / 2;
         width: Theme.thumb-size; height: self.width; border-radius: self.width / 2; background: Theme.accent;
     }
     keys := FocusScope {
         enabled: root.enabled; key-pressed(e) => {
-            if (e.text == Key.LeftArrow) { root.committed(max(0, root.value - root.step)); return accept; }
-            if (e.text == Key.RightArrow) { root.committed(min(1, root.value + root.step)); return accept; }
+            if (e.text == (root.vertical ? Key.DownArrow : Key.LeftArrow)) { root.committed(max(0, root.value - root.step)); return accept; }
+            if (e.text == (root.vertical ? Key.UpArrow : Key.RightArrow)) { root.committed(min(1, root.value + root.step)); return accept; }
             return reject;
         }
     }
     hit := TouchArea {
         enabled: root.enabled;
         pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) { root.committed(root.drag); }
+            if (e.kind == PointerEventKind.cancel) { root.dragging = false; }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                Theme.keyboard-focus-visible = false;
+                keys.focus();
+                root.dragging = true;
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging) {
+                root.committed(root.drag);
+                root.dragging = false;
+            }
         }
-        moved => { if (root.live && self.pressed) { root.committed(root.drag); } }
+        moved => { if (root.live && root.dragging) { root.committed(root.drag); } }
     }
 }

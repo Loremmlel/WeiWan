@@ -7,10 +7,15 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
+test = false
+
+[[test]]
+name = "logic"
+path = "src/logic.rs"
 
 [workspace]
 
-[dependencies]
+[target.'cfg(target_os = "android")'.dependencies]
 weiwan-library = { path = "../weiwan-library" }
 jni = "0.21.1"
 serde = { version = "1", features = ["derive"] }

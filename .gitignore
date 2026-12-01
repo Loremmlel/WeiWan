@@ -1,7 +1,27 @@
+# Rust 构建输出。应用的 Cargo.lock 随源码提交。
 target/
+
+# Android 本机构建、SDK 路径与签名材料。Gradle Wrapper 随源码提交。
 .gradle/
 .kotlin/
 .cxx/
+.externalNativeBuild/
 local.properties
-apps/android/**/build/
+/apps/android/**/build/
+*.jks
+*.keystore
+
+# 开发机与 IDE 的工作状态
+.idea/
+*.iml
+.vs/
+Thumbs.db
+.DS_Store
+
+# M0 Gallery 全矩阵可从夹具重新生成；保留文档示例及模拟器实测原图。
+/docs/screenshots/m0/desktop-*.png
+/docs/screenshots/m0/mobile-*.png
+!/docs/screenshots/m0/desktop-songs-light-1200x760@1.png
+!/docs/screenshots/m0/desktop-albums-dark-860x560@1.png
+!/docs/screenshots/m0/mobile-library-songs-light-412x915@2.png
 

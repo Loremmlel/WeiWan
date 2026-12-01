@@ -3,6 +3,9 @@ import { Palette } from "std-widgets.slint";
 export global Theme {
     in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     in-out property <bool> mobile: false;
+    in-out property <bool> keyboard-focus-visible: false;
+    // Slint also suppresses animations when the OS requests reduced motion.
+    in-out property <bool> reduce-motion: false;
     out property <color> paper: dark ? #1C211D : #F5F1E7;
     out property <color> surface: dark ? #242A25 : #FAF8F1;
     out property <color> hover: dark ? #252B26 : #ECE8DC;
@@ -55,21 +58,23 @@ export global Theme {
     out property <length> r-lg: 8px;
     out property <length> hairline: 1px;
     out property <length> focus-ring: 2px;
-    out property <length> button-height: mobile ? 40px : 32px;
+    out property <length> button-height: mobile ? max(40px, 40px * font-scale) : 32px;
+    out property <length> button-target: mobile ? max(sp-7, button-height + sp-2) : button-height;
     out property <length> button-padding: mobile ? 20px : 14px;
-    out property <length> field-height: mobile ? 48px : 32px;
+    out property <length> button-font-size: 14px * font-scale;
+    out property <length> field-height: mobile ? max(sp-7, fs-body + sp-5) : 32px;
     out property <length> field-padding: mobile ? 12px : 10px;
     out property <length> slider-height: mobile ? 48px : 20px;
     out property <length> thumb-size: mobile ? 14px : 12px;
     out property <length> icon-size: mobile ? 24px : 20px;
-    out property <length> row-height: 44px;
+    out property <length> row-height: 48px;
     out property <length> nav-height: 36px;
     out property <length> sidebar-width: 232px;
     out property <length> player-height: 80px;
     out property <length> sidebar-breakpoint: 1000px;
-    out property <duration> dur-instant: 80ms;
-    out property <duration> dur-fast: 120ms;
-    out property <duration> dur-normal: 160ms;
-    out property <duration> dur-slow: 220ms;
-    out property <duration> dur-emph: 280ms;
+    out property <duration> dur-instant: reduce-motion ? 0ms : 80ms;
+    out property <duration> dur-fast: reduce-motion ? 0ms : 120ms;
+    out property <duration> dur-normal: reduce-motion ? 0ms : 160ms;
+    out property <duration> dur-slow: reduce-motion ? 0ms : 220ms;
+    out property <duration> dur-emph: reduce-motion ? 0ms : 280ms;
 }

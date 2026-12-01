@@ -7,3 +7,5 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: ./tools/ui-lint.ps1
+      - shell: pwsh
+        run: ./tools/tests/ui-lint.ps1

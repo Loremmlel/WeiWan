@@ -39,6 +39,8 @@ foreach ($renderer in 'winit-software','winit-femtovg') {
 
 使用 UI Automation 在实际播放器点“静音”及“播放全部”，核对时间持续推进，再以约 1 秒间隔采样 6 次。实播 6.136 s 时进程消耗 0.641 CPU 秒，整机归一化 CPU 为 0.653%。平均工作集 158.44 MiB，峰值 158.45 MiB，私有提交量 190.57 MiB。音频送入系统设备，静音由播放器增益控制。
 
+该组数据取自首次 M0 验收。审查修订后，歌曲列表和播放栏按 96 px 请求缩略图，专辑网格按 320 px 请求，两个尺寸分别缓存。工作集与私有提交量继续分项记录；更新后的内存数据待同负载复测。
+
 ```powershell
 cargo run --locked --release -p weiwan-library --example scan -- 'E:\音乐'
 ```

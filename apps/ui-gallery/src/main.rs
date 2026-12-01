@@ -13,6 +13,8 @@ use weiwan_library::TrackFile;
 use weiwan_windows_app::{DesktopWindow, LibraryView, Theme as DesktopTheme};
 
 slint::include_modules!();
+#[cfg(test)]
+mod interaction_tests;
 #[cfg(windows)]
 mod private_desktop;
 
@@ -328,6 +330,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !scale.is_finite() || scale <= 0. {
         return Err("invalid scale".into());
     }
+    let font_scale: f32 = arg("--font-scale").unwrap_or("1").parse()?;
+    if !font_scale.is_finite() || font_scale <= 0. {
+        return Err("invalid font scale".into());
+    }
     env::set_var("SLINT_SCALE_FACTOR", scale.to_string());
     let (w, h) = arg("--size")
         .unwrap_or("1200x760")
@@ -352,6 +358,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tracks: usize = arg("--tracks").unwrap_or("10000").parse()?;
     if screen == "components" {
         let ui = ComponentGallery::new()?;
+        ui.global::<Theme>().set_font_scale(font_scale);
         ui.global::<Theme>().set_dark(dark);
         ui.global::<Theme>().set_mobile(layout == "mobile");
         if let Some(state) = arg("--interaction") {
@@ -386,6 +393,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if layout == "mobile" {
         let ui = MobileProbe::new()?;
+        ui.global::<Theme>().set_font_scale(font_scale);
         ui.global::<Theme>().set_mobile(true);
         ui.global::<Theme>().set_dark(dark);
         ui.set_permitted(screen != "permission-denied");
@@ -402,6 +410,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         return render(ui, size, arg("--out"), interactive, scale);
     }
     let ui = DesktopWindow::new()?;
+    ui.global::<DesktopTheme>().set_font_scale(font_scale);
     ui.global::<DesktopTheme>().set_dark(dark);
     let populated = !matches!(
         screen,
@@ -411,6 +420,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     ui.set_locator(r"E:\音乐".into());
     match screen {
         "albums" => ui.set_page(1),
+        "sidebar-rail" => ui.set_compact(true),
         "songs-scanning" => ui.set_library_state(1),
         "folder-inaccessible" => ui.set_library_state(2),
         "search-empty" | "search-results" => {

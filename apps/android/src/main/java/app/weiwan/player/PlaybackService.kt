@@ -39,11 +39,13 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         player = ExoPlayer.Builder(this).setWakeMode(C.WAKE_MODE_LOCAL).build().apply {
-            setAudioAttributes(AudioAttributes.DEFAULT, true)
+            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
             shuffleModeEnabled = false
             addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
+                    if (closed) return
                     val item = player.currentMediaItem ?: return
                     val version = item.mediaId.substringBefore(':').toLong()
                     val index = item.mediaId.substringAfter(':').toInt()
@@ -56,8 +58,8 @@ class PlaybackService : MediaSessionService() {
                         }
                     }
                     if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                        worker.execute { Native.loadSidecars(version, index) }
-                        main.post { updateWindow(item.mediaId, index) }
+                        worker.execute { Native.loadSidecars(version, index, BuildConfig.M0_PROBE) }
+                        updateWindow(item.mediaId, index)
                     }
                 }
             })
@@ -90,16 +92,17 @@ class PlaybackService : MediaSessionService() {
         if (closed || player.currentMediaItem?.mediaId != mediaId) return
         val old = mirror ?: return
         if ((old.start == 0 || index - old.start >= 8) && (old.end == old.total || old.end - index > 8)) return
-        val next = Native.window(old.version, index)?.let { Mirror(JSONObject(it)) } ?: return
-        mirror = next
-        if (next.start > old.start) {
-            player.removeMediaItems(0, next.start - old.start)
-            player.addMediaItems(next.items.drop(old.end - next.start))
-        } else if (next.start < old.start) {
-            player.removeMediaItems(next.end - old.start, old.items.size)
-            player.addMediaItems(0, next.items.take(old.start - next.start))
+        worker.execute {
+            val next = Native.window(old.version, index)?.let { Mirror(JSONObject(it)) } ?: return@execute
+            main.post {
+                if (closed || mirror !== old || player.currentMediaItem?.mediaId != mediaId) return@post
+                val shift = windowShift(old.start, next.start, old.items.size) ?: return@post
+                mirror = next
+                player.removeMediaItems(shift.remove.first, shift.remove.last + 1)
+                player.addMediaItems(shift.insertAt, next.items.subList(shift.add.first, shift.add.last + 1))
+                if (BuildConfig.M0_PROBE) Log.i("WeiwanM0", "window=[${next.start},${next.end}) current=$index")
+            }
         }
-        if (BuildConfig.M0_PROBE) Log.i("WeiwanM0", "window=[${next.start},${next.end}) current=$index")
     }
 
     private inner class Commands : MediaSession.Callback {
@@ -119,25 +122,27 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
             val generation = ++request
             val index = args.getInt("index", -1)
+            val libraryVersion = args.getLong("libraryVersion", -1)
             val future = SettableFuture.create<SessionResult>()
             val start = SystemClock.elapsedRealtime()
             worker.execute {
                 val result = runCatching {
-                    Mirror(JSONObject(Native.mirror(if (BuildConfig.M0_PROBE) args.getInt("stressSize") else 0,
-                        index, BuildConfig.M0_PROBE && args.getBoolean("full"))))
+                    Native.mirror(if (BuildConfig.M0_PROBE) args.getInt("stressSize") else 0,
+                        index, BuildConfig.M0_PROBE && args.getBoolean("full"), libraryVersion)?.let { Mirror(JSONObject(it)) }
                 }
                 main.post {
                     val next = result.getOrNull()
                     val code = when {
                         closed || generation != request -> SessionResult.RESULT_INFO_SKIPPED
                         next == null || index !in next.start until next.end -> SessionResult.RESULT_ERROR_BAD_VALUE
+                        !Native.activate(libraryVersion, next.version, next.total) -> SessionResult.RESULT_INFO_SKIPPED
                         else -> {
                             requestedAt = start
                             mirror = next
                             player.setMediaItems(next.items, index - next.start, 0)
                             player.prepare()
                             player.play()
-                            Log.i("WeiwanM0", "total=${next.total} mirrorItems=${next.items.size} submitMs=${SystemClock.elapsedRealtime() - start}")
+                            if (BuildConfig.M0_PROBE) Log.i("WeiwanM0", "total=${next.total} mirrorItems=${next.items.size} submitMs=${SystemClock.elapsedRealtime() - start}")
                             SessionResult.RESULT_SUCCESS
                         }
                     }
