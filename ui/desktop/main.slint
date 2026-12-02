@@ -1,11 +1,12 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../shared/theme.slint";
-import { Label, ActionButton, SearchField, SeekSlider, FocusRing } from "../shared/components.slint";
+import { Label, ActionButton, SearchField, SeekSlider, FocusRing, IconControl } from "../shared/components.slint";
 import { About } from "about.slint";
-export { Theme }
+import { Desk, GroupRow, QueueRow, LyricRow, FieldRow, MenuEntry, SettingsPage, QueueDrawer, NowPlaying, Modal } from "workspace.slint";
+export { Theme, Desk, GroupRow, QueueRow, LyricRow, FieldRow }
 
 export struct TrackData {
-    id: int, title: string, artist: string, album: string, time: string, glyph: string, tint: int, art: image,
+    id: int, title: string, artist: string, album: string, time: string, glyph: string, tint: int, art: image, status: int, marked: bool, disc: int, played-at:string,track-number:int,
 }
 
 component Cover inherits Rectangle {
@@ -36,35 +37,85 @@ component NavItem inherits Rectangle {
     hit := TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { Theme.keyboard-focus-visible = false; } } clicked => { root.activated(); } }
 }
 
-component IconControl inherits Rectangle {
-    in property <image> icon; in property <string> label; in property <bool> enabled: true; in property <bool> primary;
-    callback activated;
-    accessible-role: button; accessible-label: label; accessible-enabled: enabled;
-    accessible-action-default => { if (enabled) { activated(); } }
-    width: primary ? 40px : Theme.nav-height; height: self.width; border-radius: self.width / 2;
-    background: primary && enabled ? (hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
-                (enabled && hit.has-hover ? Theme.hover : transparent);
-    Image {
-        width: Theme.icon-size; height: self.width; source: root.icon;
-        colorize: !root.enabled ? Theme.muted.transparentize(60%) : root.primary ? Theme.on-accent : Theme.ink;
+
+component AlbumStrip inherits HorizontalLayout {
+    in property <[TrackData]> preview;
+    spacing:Theme.sp-4;alignment:start;
+    for album in preview: Rectangle{width:min(160px,(root.width - Theme.sp-4*(root.preview.length - 1))/max(1,root.preview.length));height:self.width+Theme.sp-6;
+        Cover{x:0px;y:0px;width:parent.width;height:self.width;track:album;border-radius:Theme.r-md;}
+        Label{x:0px;y:parent.width;width:parent.width;text:album.album;font-weight:Theme.fw-strong;height:Theme.sp-6;}
+        TouchArea{accessible-role:button;accessible-label:album.album;clicked=>{Desk.act("to-album",album.id);}}
     }
-    forward-focus: keyboard;
-    keyboard := FocusScope { enabled: root.enabled; key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.activated(); return accept; } return reject; } }
-    if keyboard.has-focus && Theme.keyboard-focus-visible: FocusRing { target-width: root.width; target-height: root.height; corner: self.height / 2; }
-    hit := TouchArea { enabled: root.enabled; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Theme.keyboard-focus-visible = false; } } clicked => { root.activated(); } }
+}
+component BrowseActions inherits HorizontalLayout {
+    in property <int> page; in property <int> current-id; in property <TrackData> detail-track; in property <bool> has-songs:true;
+    spacing:Theme.sp-2;alignment:start;
+    if root.has-songs && root.page!=1 && root.page!=3: ActionButton { label: @tr("播放全部"); primary: root.current-id < 0; activated => { Desk.act("play-all",0); } }
+    if root.has-songs && root.page!=3: ActionButton {label:@tr("随机播放");activated=>{Desk.act("random-all",0);}}
+    if root.page==9 || root.page==11: HorizontalLayout {IconControl {icon:@image-url("../shared/icons/ellipsis.svg");label:@tr("更多");activated=>{details-menu.show();}
+        details-menu:=PopupWindow{y:parent.height;width:200px;height:items.preferred-height;close-policy:close-on-click-outside;
+            Rectangle{background:Theme.surface;border-width:Theme.hairline;border-color:Theme.rule;}
+            items:=VerticalLayout{MenuEntry{label:@tr("添加到队列");activated=>{details-menu.close();Desk.act("collection-append",0);}}
+                MenuEntry{label:@tr("添加到歌单…");activated=>{details-menu.close();Desk.act("collection-pick",0);}}
+                if root.page==9:MenuEntry{label:@tr("更换专辑封面…");activated=>{details-menu.close();Desk.act("album-cover",root.detail-track.id);}}
+                if root.page==9 && Desk.album-cover-active:MenuEntry{label:@tr("还原专辑封面");activated=>{details-menu.close();Desk.act("reset-album-cover",root.detail-track.id);}}
+                if root.page==11:MenuEntry{label:@tr("重命名…");activated=>{details-menu.close();Desk.act("rename",0);}}
+                if root.page==11:MenuEntry{label:@tr("导出 M3U8…");activated=>{details-menu.close();Desk.act("export-m3u",0);}}
+                if root.page==11:MenuEntry{label:@tr("删除歌单…");danger:true;activated=>{details-menu.close();Desk.act("delete-list",0);}}
+            }
+        }
+    }
+    }
+    if root.page!=5 && root.page!=6 && root.page!=9: HorizontalLayout {ActionButton {label:@tr("排序");activated=>{sorting.show();}
+        sorting:=PopupWindow {y:parent.height;width:200px;height:sort-body.preferred-height;close-policy:close-on-click-outside;
+            Rectangle{background:Theme.surface;border-width:Theme.hairline;border-color:Theme.rule;}
+            sort-body:=VerticalLayout{
+                if root.page==11:MenuEntry{label:@tr("自定义顺序");activated=>{sorting.close();Desk.act("sort",-1);}}
+                for name[i] in root.page==3 ? [@tr("名称"),@tr("歌曲数")] : root.page==1 ? [@tr("专辑名"),@tr("歌手"),@tr("年份"),@tr("添加时间")] : [@tr("标题"),@tr("歌手"),@tr("专辑"),@tr("时长"),@tr("添加时间")]:MenuEntry{label:name;activated=>{sorting.close();Desk.act("sort",root.page==3 && i==1 ? 3 : root.page==1 ? (i==0 ? 2 : i==1 ? 1 : i==2 ? 5 : 4) : i);}}
+                MenuEntry{label:Desk.descending ? @tr("切换为升序") : @tr("切换为降序");activated=>{sorting.close();Desk.act("sort-direction",0);}}
+            }
+        }
+    }
 }
 
+}
+component DetailHeader inherits VerticalLayout {
+    in property <int> page; in property <int> current-id; in property <bool> compact; in property <TrackData> detail-track;
+    in property <bool> has-songs; in property <[TrackData]> album-preview; spacing:Theme.sp-3;
+    HorizontalLayout{alignment:start; ActionButton{label:@tr("返回");activated=>{Desk.act("back",0);}}}
+    HorizontalLayout{spacing:Theme.sp-6;
+        if root.page==9 || root.page==11:Cover{width:root.compact ? 120px : root.page==9 ? 200px : 160px;height:self.width;track:root.detail-track;border-radius:Theme.r-lg;}
+        VerticalLayout{spacing:Theme.sp-2;alignment:start;
+            Label{text:root.page==9 ? @tr("专辑") : root.page==10 ? @tr("歌手") : @tr("歌单");font-size:Theme.fs-caption;color:Theme.muted;}
+            Label{text:Desk.heading;font-size:Theme.fs-hero;font-weight:Theme.fw-strong;}
+            if root.page==9:Label{text:Desk.detail-artist;color:Theme.accent-text;TouchArea{clicked=>{Desk.act("album-artist",root.detail-track.id);}}}
+            Label{text:Desk.subtitle;color:Theme.muted;}
+            if Desk.selection-count<=1:BrowseActions{page:root.page;current-id:root.current-id;detail-track:root.detail-track;has-songs:root.has-songs;}
+        }
+    }
+    if root.page==10 && root.album-preview.length>0:Label{text:@tr("专辑");height:Theme.sp-5;font-weight:Theme.fw-strong;}
+    if root.page==10 && root.album-preview.length>0:AlbumStrip{preview:root.album-preview;}
+    if root.page==10 && root.has-songs:Label{text:@tr("歌曲");height:Theme.sp-5;font-weight:Theme.fw-strong;}
+    Rectangle{height:Theme.hairline;background:Theme.rule;}
+}
 component TableLine inherits Rectangle {
     in property <bool> header; in property <bool> selected; in property <bool> current; in property <bool> playing;
     in property <TrackData> track; in property <int> number;
-    callback select; callback play;
-    private property <length> flex-width: root.width - Theme.sp-4 - 5 * Theme.sp-4 - Theme.sp-7 - Theme.sp-6 - Theme.sp-8;
+    callback select(bool,bool); callback play;
+    in property <bool> recent;
+    in property <bool> detail-album; in property <bool> show-artist: true;
+    in property <int> menu-request:Desk.menu-request;
+    changed menu-request=>{if !header && track.id==Desk.menu-track {menu.show();}}
+    private property <bool> reorder: Desk.in-playlist && Desk.sort<0;
+    private property <length> grip: root.reorder ? Theme.sp-5 + Theme.sp-4 : 0px;
+    private property <length> flex-width: root.width - root.grip - (root.recent ? 120px + Theme.sp-4 : 0px) - Theme.sp-4 - 5 * Theme.sp-4 - Theme.sp-7 - Theme.sp-6 - Theme.sp-8;
     height: header ? Theme.sp-6 : Theme.row-height;
     accessible-role: list-item; accessible-label: track.title; accessible-action-default => { play(); }
     background: selected ? Theme.selected : (!header && hit.has-hover ? Theme.hover : transparent);
     border-radius: Theme.r-md;
     HorizontalLayout {
         padding-right: Theme.sp-4; spacing: Theme.sp-4;
+        if root.reorder: Rectangle { width:Theme.sp-5; if !root.header: Image {width:Theme.sp-4;height:self.width;source:@image-url("../shared/icons/grip-vertical.svg");colorize:Theme.muted;} }
         Rectangle {
             width: Theme.sp-7;
             if root.header || (!root.current && !hit.has-hover): Label {
@@ -77,33 +128,81 @@ component TableLine inherits Rectangle {
                 colorize: root.current && root.playing ? Theme.accent : Theme.muted;
             }
         }
-        Rectangle { width: Theme.sp-6; if !root.header: Cover { width: Theme.sp-6; height: self.width; track: root.track; } }
-        Label { width: root.flex-width * 0.46; text: root.header ? @tr("标题") : root.track.title; color: root.header ? Theme.muted : root.current ? Theme.accent-text : Theme.ink; font-size: root.header ? Theme.fs-caption : Theme.fs-body; }
-        Label { width: root.flex-width * 0.27; text: root.header ? @tr("歌手") : root.track.artist == "" ? @tr("未知歌手") : root.track.artist; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
-        Label { width: root.flex-width * 0.27; text: root.header ? @tr("专辑") : root.track.album == "" ? @tr("未知专辑") : root.track.album; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
+        if !root.detail-album: Rectangle { width: Theme.sp-6; if !root.header: Cover { width: Theme.sp-6; height: self.width; track: root.track; } }
+        Label { width: root.detail-album ? (root.width - 176px) * (root.show-artist ? 0.68 : 1) : root.flex-width * (root.show-artist ? 0.46 : 0.64); text: root.header ? @tr("标题") : root.track.status==1 ? @tr("{} · 不可用",root.track.title) : root.track.status==2 ? @tr("{} · 不支持",root.track.title) : root.track.status==3 ? @tr("{} · 无法读取",root.track.title) : root.track.title; color: root.header ? Theme.muted : root.current ? Theme.accent-text : Theme.ink; font-size: root.header ? Theme.fs-caption : Theme.fs-body; }
+        if root.show-artist: Label { width: root.detail-album ? (root.width - 176px)*0.32 : root.flex-width * 0.27; text: root.header ? @tr("歌手") : root.track.artist == "" ? @tr("未知歌手") : root.track.artist; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
+        if !root.detail-album: Label { width: root.flex-width * (root.show-artist ? 0.27 : 0.36); text: root.header ? @tr("专辑") : root.track.album == "" ? @tr("未知专辑") : root.track.album; color: Theme.muted; font-size: root.header ? Theme.fs-caption : Theme.fs-secondary; }
+        if root.recent:Label{width:120px;text:root.header ? @tr("播放时间") : root.track.played-at;color:Theme.muted;font-size:Theme.fs-caption;}
         Label { width: Theme.sp-8; text: root.header ? @tr("时长") : root.track.time; horizontal-alignment: right; color: Theme.muted; font-size: Theme.fs-caption; }
     }
     if header: Rectangle { y: root.height - self.height; height: Theme.hairline; background: Theme.rule; }
-    hit := TouchArea { enabled: !root.header; clicked => { root.select(); } double-clicked => { root.play(); } }
+    hit := TouchArea { enabled: !root.header;
+        pointer-event(e) => {
+            if e.kind==PointerEventKind.down && e.button==PointerEventButton.left {root.select(e.modifiers.control,e.modifiers.shift);}
+            if e.kind==PointerEventKind.down && e.button==PointerEventButton.right {
+                if !root.selected {root.select(false,false);} Desk.submenu=false;menu.show();
+            }
+        }
+        clicked=>{if self.mouse-x>=root.grip && self.mouse-x<root.grip+Theme.sp-7 && !root.current && root.track.status==0 {root.play();}}
+        double-clicked=>{root.play();}
+    }
+    if root.reorder && !root.header: TouchArea{x:0px;width:Theme.sp-5;mouse-cursor:grab;pointer-event(e)=>{
+        if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {
+            let delta = round((self.mouse-y - self.pressed-y)/Theme.row-height);
+            if delta!=0 {Desk.move("playlist",root.number - 1,root.number - 1 + delta);}
+        }
+        if e.kind==PointerEventKind.down && e.button==PointerEventButton.right {if !root.selected {root.select(false,false);} Desk.submenu=false;menu.show();}
+    }}
+    menu:=PopupWindow {
+        x:max(0px,min(hit.mouse-x,root.width - self.width));y:hit.mouse-y;width:Desk.submenu ? 444px : 232px;height:menu-body.preferred-height;close-policy:close-on-click-outside;
+        Rectangle{x:0px;width:232px;height:menu-body.preferred-height;background:Theme.surface;border-color:Theme.rule-strong;border-width:Theme.hairline;border-radius:Theme.r-md;}
+        if Desk.submenu:Rectangle{x:236px;y:min(Theme.sp-6*3,max(0px,parent.height - self.height));width:208px;height:min(208px,(Desk.playlists.length+1)*Theme.sp-6+Theme.sp-2);background:Theme.surface;border-color:Theme.rule-strong;border-width:Theme.hairline;border-radius:Theme.r-md;
+            VerticalLayout{padding:Theme.sp-1;MenuEntry{label:@tr("新建歌单…");activated=>{menu.close();Desk.act("pick",root.track.id);Desk.act("confirm",0);}}
+                ListView{horizontal-scrollbar-policy:always-off;for name[k] in Desk.playlists:MenuEntry{label:name;activated=>{menu.close();Desk.act("pick",root.track.id);Desk.act("add-to-list",k);}}}
+            }
+        }
+        menu-body:=VerticalLayout{x:0px;width:232px;padding:Theme.sp-1;
+            if root.track.status==1: MenuEntry{label:@tr("重新定位…");activated=>{menu.close();Desk.act("relocate",root.track.id);}}
+            if root.track.status==0 && Desk.selection-count<=1: MenuEntry{label:@tr("播放");activated=>{menu.close();root.play();}}
+            if root.track.status==0: MenuEntry{label:@tr("播放下一首");activated=>{menu.close();Desk.act("next-insert",root.track.id);}}
+            if root.track.status==0: MenuEntry{label:@tr("添加到队列");activated=>{menu.close();Desk.act("append",root.track.id);}}
+            MenuEntry{label:@tr("添加到歌单 ›");activated=>{Desk.submenu=!Desk.submenu;}}
+            MenuEntry{label:Desk.row-favorite ? @tr("取消收藏") : @tr("收藏");activated=>{menu.close();Desk.act("favorite",root.track.id);}}
+            if Desk.selection-count<=1: MenuEntry{label:@tr("前往专辑");activated=>{menu.close();Desk.act("to-album",root.track.id);}}
+            if Desk.selection-count<=1: MenuEntry{label:@tr("前往歌手");activated=>{menu.close();Desk.act("to-artist",root.track.id);}}
+            if Desk.selection-count<=1: MenuEntry{label:@tr("编辑信息…");activated=>{menu.close();Desk.act("edit",root.track.id);}}
+            if Desk.selection-count<=1: MenuEntry{label:@tr("更换封面…");activated=>{menu.close();Desk.act("cover",root.track.id);}}
+            if root.track.status==0 && Desk.selection-count<=1: MenuEntry{label:@tr("在资源管理器中显示");activated=>{menu.close();Desk.act("reveal",root.track.id);}}
+            if Desk.in-playlist && Desk.sort<0 && Desk.selection-count<=1: MenuEntry{label:@tr("上移");activated=>{menu.close();Desk.act("playlist-up",root.track.id);}}
+            if Desk.in-playlist && Desk.sort<0 && Desk.selection-count<=1: MenuEntry{label:@tr("下移");activated=>{menu.close();Desk.act("playlist-down",root.track.id);}}
+            if Desk.in-playlist: MenuEntry{label:@tr("从歌单中移除");danger:true;activated=>{menu.close();Desk.act("playlist-remove",root.track.id);}}
+        }
+    }
 }
 
 export component DesktopWindow inherits Window {
-    title: current-id < 0 ? @tr("未完") : current.title + " — " + @tr("未完");
+    icon:@image-url("../shared/weiwan.png");
+    title: !playing || current-id < 0 ? @tr("未完") : @tr("{} - {} · 未完",current.title,current.artist=="" ? @tr("未知歌手") : current.artist);
     min-width: 860px; min-height: 560px; preferred-width: 1200px; preferred-height: 760px;
     default-font-family: "Microsoft YaHei UI"; background: Theme.paper;
     in property <[TrackData]> songs;
     in property <[[TrackData]]> grids;
+    in property <[TrackData]> album-preview;
+    private property <bool> overview: query!="" && Desk.search-section==0;
+    private property <bool> album-grid: page==1 || (query!="" && Desk.search-section==2);
     in property <int> song-count; in property <int> album-count;
     in property <string> song-count-text: "0"; in property <string> album-count-text: "0";
     in-out property <string> query; in property <string> locator;
     in-out property <int> page; // 0 songs, 1 albums, 2 about
     in-out property <bool> search-open;
     in property <int> library-state; // 0 ready, 1 scanning, 2 inaccessible
-    private property <bool> show-song-list: page == 0 && song-count > 0 && library-state == 0;
+    private property <int> view-state: page==4 || page==5 || page==6 || page==7 || page==11 || page==8 ? 0 : library-state;
+    private property <bool> show-song-list: !overview && !album-grid && (query=="" || Desk.search-section==1) && (page==0 || page==4 || page==5 || page==6 || (page>=9 && page<=13)) && song-count > 0 && view-state == 0;
     in property <bool> playing; in property <bool> playback-loading; in property <bool> problem;
+    in property <TrackData> detail-track;
     in property <TrackData> current; in property <int> current-id: -1;
     in property <float> fraction; in property <float> seek-step; in property <string> elapsed; in property <string> total;
-    in-out property <float> volume: 1; private property <float> previous-volume: 1;
+    in-out property <float> volume: 1; in-out property <float> previous-volume: 1;
     in-out property <int> selected-id: -1;
     in property <bool> compact: root.width < Theme.sidebar-breakpoint;
     private property <length> sidebar: compact ? Theme.sp-8 : Theme.sidebar-width;
@@ -122,18 +221,42 @@ export component DesktopWindow inherits Window {
         volume-changed(volume);
     }
     public function bench-scroll(index: int) { song-list.ensure-row-visible(index, ScrollBehavior.instant); }
+    public function navigate(p:int) {Desk.overlay="";query="";search-open=false;selected-id=-1;page=p;Desk.act("nav",p);}
     public function open-search() {
-        page = 0; search-open = true;
+        Desk.act("search",0);page = 0; search-open = true;
         if (compact) { compact-search.focus(); } else { search.focus(); }
     }
     FocusScope {
         capture-key-pressed(e) => {
+            if e.text==Key.Escape {
+                if Desk.modal!="" {Desk.act("cancel-dialog",0);return accept;}
+                if Desk.overlay!="" {Desk.overlay="";return accept;}
+                if root.query!="" {root.query="";return accept;}
+                Desk.act("deselect",0);return accept;
+            }
+            if Desk.modal!="" {if e.text==Key.Return && (Desk.modal=="new" || Desk.modal=="rename" || (Desk.modal=="edit" && Desk.edit-dirty)){Desk.act("confirm",0);return accept;}return reject;}
+            if e.modifiers.control && (e.text=="j" || e.text=="J") {Desk.act("queue",0);return accept;}
+            if e.modifiers.control && (e.text=="l" || e.text=="L") {Desk.act("lyrics",0);return accept;}
+            if root.current-id>=0 && e.modifiers.control && (e.text=="s" || e.text=="S") {Desk.act("shuffle",0);return accept;}
+            if root.current-id>=0 && e.modifiers.control && (e.text=="r" || e.text=="R") {Desk.act("repeat",0);return accept;}
+            if e.modifiers.control && (e.text=="n" || e.text=="N") {Desk.act("new",0);return accept;}
+            if e.modifiers.control && e.text=="," {root.navigate(8);return accept;}
+            if e.modifiers.alt && e.text==Key.LeftArrow {Desk.act("back",0);return accept;}
+            if e.modifiers.control && !search.editing && !compact-search.editing && e.text==Key.RightArrow {root.skip(1);return accept;}
+            if e.modifiers.control && !search.editing && !compact-search.editing && e.text==Key.LeftArrow {root.skip(-1);return accept;}
+            if e.modifiers.control && (e.text==Key.UpArrow || e.text==Key.DownArrow) {root.change-volume(root.volume+(e.text==Key.UpArrow ? 0.05 : -0.05));return accept;}
             if (e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.LeftArrow || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow) {
                 Theme.keyboard-focus-visible = true;
             }
             return reject;
         }
         key-pressed(e) => {
+            if Desk.modal!="" {return reject;}
+            if !search.editing && !compact-search.editing && !e.modifiers.control && !e.modifiers.alt {
+                if e.text==" " && root.current-id>=0 {root.toggle-play();return accept;}
+                if (e.text==Key.RightArrow || e.text==Key.LeftArrow) && root.current-id>=0 {root.seek(max(0,min(1,root.fraction+(e.text==Key.RightArrow ? root.seek-step : -root.seek-step))));return accept;}
+                if e.text=="m" || e.text=="M" {root.change-volume(root.volume>0 ? 0 : root.previous-volume);return accept;}
+            }
             if (e.modifiers.control && (e.text == "f" || e.text == "F")) { root.open-search(); return accept; }
             return reject;
         }
@@ -141,20 +264,31 @@ export component DesktopWindow inherits Window {
         Rectangle {
             x: 0px; y: 0px; width: root.sidebar; height: root.height - Theme.player-height;
             Rectangle { x: parent.width - self.width; width: Theme.hairline; background: Theme.rule; }
-            VerticalLayout {
-                x: Theme.sp-3; y: Theme.icon-size; width: parent.width - 2 * Theme.sp-3; alignment: start; spacing: Theme.sp-1;
+            nav-scroll:=ScrollView{
+                x:Theme.sp-3;y:Theme.icon-size;width:parent.width - 2*self.x;height:min(nav-items.preferred-height,parent.height - self.y - Theme.nav-height - Theme.sp-5);horizontal-scrollbar-policy:always-off;vertical-scrollbar-policy:as-needed;
+                nav-items:=VerticalLayout {width:parent.visible-width;alignment:start;spacing:Theme.sp-1;
                 if !root.compact: Label { height: Theme.sp-7; text: @tr("未完"); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
-                search := SearchField { visible: !root.compact; height: root.compact ? 0px : Theme.field-height; query <=> root.query; edited(q) => { root.page = 0; } }
+                search := SearchField { visible: !root.compact; height: root.compact ? 0px : Theme.field-height; query <=> root.query; edited(q) => { root.page = 0;Desk.search-section=0;Desk.act("search",0); } }
                 if root.compact: NavItem { label: @tr("搜索"); icon: @image-url("../shared/icons/search.svg"); compact: true; activated => { root.open-search(); } }
                 if !root.compact: Rectangle { height: Theme.sp-3; }
                 if !root.compact: Label { height: 28px; text: @tr("音乐库"); color: Theme.muted; font-size: Theme.fs-caption; }
-                NavItem { label: @tr("歌曲"); icon: @image-url("../shared/icons/music.svg"); selected: root.page == 0; compact: root.compact; activated => { root.page = 0; root.query = ""; root.search-open = false; } }
-                NavItem { label: @tr("专辑"); icon: @image-url("../shared/icons/disc-3.svg"); selected: root.page == 1; compact: root.compact; activated => { root.page = 1; root.query = ""; root.search-open = false; } }
+                NavItem {label:@tr("歌曲");icon:@image-url("../shared/icons/music.svg");selected:root.page==0;compact:root.compact;activated=>{root.navigate(0);}}
+                NavItem {label:@tr("专辑");icon:@image-url("../shared/icons/disc-3.svg");selected:root.page==1;compact:root.compact;activated=>{root.navigate(1);}}
+                NavItem {label:@tr("歌手");icon:@image-url("../shared/icons/user-round.svg");selected:root.page==3;compact:root.compact;activated=>{root.navigate(3);}}
+                NavItem {label:@tr("文件夹");icon:@image-url("../shared/icons/folder.svg");selected:root.page==4;compact:root.compact;activated=>{root.navigate(4);}}
+                if !root.compact: Label{height:Theme.sp-6;text:@tr("我的");color:Theme.muted;font-size:Theme.fs-caption;}
+                NavItem {label:@tr("收藏");icon:@image-url("../shared/icons/heart.svg");selected:root.page==5;compact:root.compact;activated=>{root.navigate(5);}}
+                NavItem {label:@tr("最近播放");icon:@image-url("../shared/icons/history.svg");selected:root.page==6;compact:root.compact;activated=>{root.navigate(6);}}
+                Rectangle{height:Theme.nav-height;NavItem{label:@tr("歌单");icon:@image-url("../shared/icons/list-music.svg");selected:root.page==7;compact:root.compact;activated=>{root.navigate(7);}} if !root.compact:IconControl{x:parent.width - self.width;icon:@image-url("../shared/icons/plus.svg");label:@tr("新建歌单");activated=>{Desk.act("new",0);}}}
+                }
+            }
+            if !root.compact: ListView {x:Theme.sp-3;y:nav-scroll.y+nav-scroll.height+Theme.sp-1;width:parent.width - 2*self.x;height:max(0px,parent.height - self.y - 52px);horizontal-scrollbar-policy:always-off;
+                for name[i] in Desk.playlists: MenuEntry{label:name;activated=>{Desk.act("playlist",i);}}
             }
             NavItem {
                 x: Theme.sp-3; y: parent.height - self.height - Theme.sp-3; width: parent.width - 2 * Theme.sp-3;
-                label: @tr("关于"); icon: @image-url("../shared/icons/info.svg"); selected: root.page == 2; compact: root.compact;
-                activated => { root.page = 2; }
+                label: @tr("设置"); icon: @image-url("../shared/icons/settings.svg"); selected: root.page == 8; compact: root.compact;
+                activated => { root.navigate(8); }
             }
         }
         content := Rectangle {
@@ -163,26 +297,79 @@ export component DesktopWindow inherits Window {
             VerticalLayout {
                 visible: root.page != 2;
                 padding-bottom: Theme.sp-2; spacing: Theme.sp-2;
-                Label { height: Theme.nav-height; font-size: Theme.fs-display; font-weight: Theme.fw-strong; text: root.page == 1 ? @tr("专辑") : root.query != "" ? @tr("搜索结果") : @tr("歌曲"); }
-                compact-search := SearchField { visible: root.compact && root.search-open; height: self.visible ? Theme.field-height : 0px; query <=> root.query; }
-                Label {
+                if root.page>=9 && root.page<=11 && !root.show-song-list:DetailHeader{page:root.page;current-id:root.current-id;compact:root.compact;detail-track:root.detail-track;album-preview:root.album-preview;has-songs:root.song-count>0;}
+                if root.page==12: HorizontalLayout {alignment:start;ActionButton{label:@tr("返回");activated=>{Desk.act("back",0);}}}
+                if root.page<9 || root.page>12: Label { height: Theme.nav-height; font-size: Theme.fs-display; font-weight: Theme.fw-strong; text: root.query!="" ? @tr("搜索") : root.page==1 ? @tr("专辑") : root.page==3 ? @tr("歌手") : root.page==4 ? @tr("文件夹") : root.page==5 ? @tr("收藏") : root.page==6 ? @tr("最近播放") : root.page==7 ? @tr("歌单") : root.page==8 ? @tr("设置") : root.page>=9 ? Desk.heading : @tr("歌曲"); }
+                if root.page==12:Label{height:Theme.sp-8;text:Desk.heading;font-size:Theme.fs-hero;font-weight:Theme.fw-strong;}
+                if root.page==12 && Desk.crumbs.length>0:HorizontalLayout{height:Theme.sp-6;alignment:start;spacing:Theme.sp-1;
+                    for name[i] in Desk.crumbs:MenuEntry{width:min(self.preferred-width,min(240px,max(0px,(parent.width - Theme.sp-1*(Desk.crumbs.length - 1))/max(1,Desk.crumbs.length))));label:i+1<Desk.crumbs.length ? @tr("{} ›",name) : name;activated=>{Desk.act("breadcrumb",i);}}
+                }
+                compact-search := SearchField { visible: root.compact && root.search-open; height: self.visible ? Theme.field-height : 0px; query <=> root.query;edited(q)=>{Desk.search-section=0;} }
+                if root.page<9 && root.page!=8: Label {
                     height: Theme.icon-size; color: Theme.muted; font-size: Theme.fs-secondary;
-                    text: root.page == 1 ? @tr("{} 张专辑", root.album-count-text) : @tr("{} 首", root.song-count-text);
+                    text: root.query!="" ? @tr("“{}”的结果",root.query) : root.page==4 ? @tr("{} 个音乐文件夹",Desk.groups.length) : root.page == 1 ? @tr("{} 张专辑", root.album-count-text) : root.page==3 ? @tr("{} 位歌手",Desk.groups.length) : root.page==7 ? @tr("{} 个歌单",Desk.playlists.length) : @tr("{} 首", root.song-count-text);
                 }
-                if root.show-song-list: HorizontalLayout {
-                    alignment: start;
-                    ActionButton { label: @tr("播放全部"); primary: root.current-id < 0; activated => { root.play-song(root.songs[0].id); } }
+                if root.query!="" && Desk.search-section!=0: HorizontalLayout{alignment:start;ActionButton{label:@tr("返回全部结果");activated=>{Desk.act("search-section",0);}}}
+                if Desk.selection-count>1: HorizontalLayout{spacing:Theme.sp-2;alignment:start;
+                    Label{text:@tr("已选 {} 首",Desk.selection-count);color:Theme.accent-text;} ActionButton{label:@tr("添加到队列");activated=>{Desk.act("selected-append",0);}}
+                    ActionButton{label:@tr("添加到歌单…");activated=>{Desk.act("selected-pick",0);}} ActionButton{label:@tr("收藏");activated=>{Desk.act("selected-favorite",0);}}
+                    ActionButton{label:@tr("取消选择");activated=>{Desk.act("deselect",0);}}
                 }
-                if root.show-song-list: TableLine { header: true; }
+                if !(root.page>=9 && root.page<=11) && Desk.selection-count<=1 && (root.show-song-list || (root.page==12 && Desk.groups.length>0) || (root.page==1 && root.album-count>0 && root.view-state==0) || root.page==3):BrowseActions{page:root.page;current-id:root.current-id;}
+                if root.page==7: HorizontalLayout {alignment:start;spacing:Theme.sp-2;
+                    ActionButton {label:@tr("新建歌单");activated=>{Desk.act("new",0);}}
+                    ActionButton{label:@tr("导入 M3U8…");activated=>{Desk.act("import-m3u",0);}}
+
+                }
+                if root.page==6 && root.song-count>0: HorizontalLayout{alignment:start;ActionButton{label:@tr("清除最近播放…");activated=>{Desk.act("clear-history",0);}}}
+                if Desk.scanning: HorizontalLayout {spacing:Theme.sp-2;Label{horizontal-stretch:1;text:@tr("正在扫描 · 已发现 {} 首",Desk.discovered);}
+                    ActionButton{label:Desk.scan-paused ? @tr("继续") : @tr("暂停");activated=>{Desk.act("pause-scan",0);}}
+                    ActionButton{label:@tr("取消");activated=>{Desk.act("cancel-scan",0);}}
+                }
+                if Desk.groups.length>0 && root.view-state==0: ListView {
+                    horizontal-scrollbar-policy:always-off;height:root.show-song-list ? min(144px,Desk.groups.length*Theme.row-height) : max(0px,min(Desk.groups.length*(root.page==3 ? 56px : root.page==7 ? Theme.sp-8 : Theme.row-height),content.height - 175px));
+                    for group[i] in Desk.groups: Rectangle{height:root.page==3 ? 56px : root.page==7 ? Theme.sp-8 : Theme.row-height;background:g-hit.has-hover ? Theme.hover : transparent;
+                        g-hit:=TouchArea{accessible-role:button;accessible-label:group.name;accessible-action-default=>{Desk.act("group",group.index);}clicked=>{if group.kind!="folder"{Desk.act("group",group.index);}}double-clicked=>{if group.kind=="folder"{Desk.act("group",group.index);}}}
+                        HorizontalLayout {spacing:Theme.sp-3;cross-axis-alignment:center;
+                            if root.page==3: Rectangle{width:40px;height:40px;border-radius:self.width/2;background:Theme.sage;Label{text:group.detail;color:Theme.muted;horizontal-alignment:center;}}
+                            if root.page!=3: Image {width:Theme.sp-5;source:group.kind=="artist" ? @image-url("../shared/icons/user-round.svg") : group.kind=="album" ? @image-url("../shared/icons/disc-3.svg") : group.kind=="playlist" ? @image-url("../shared/icons/list-music.svg") : @image-url("../shared/icons/folder.svg");colorize:Theme.muted;}
+                            Label{text:group.name;horizontal-stretch:1;} Label{text:!group.available ? @tr("无法访问") : @tr("{} 首",group.count);color:Theme.muted;}
+                            if !group.available:ActionButton{width:68px;label:@tr("重试");activated=>{Desk.act("scan",0);}}
+                        }
+                    }
+                }
+                if root.show-song-list && !(root.page>=9 && root.page<=11): TableLine { header:true;recent:root.page==6 && !root.compact; detail-album:root.page==9;show-artist:root.page!=10 && (root.page!=9 || Desk.compilation); }
                 Rectangle { vertical-stretch: 1;
+                    if root.page==8: SettingsPage {}
+                    if root.overview && (root.song-count>0 || Desk.search-artists>0 || Desk.search-albums>0): ScrollView{horizontal-scrollbar-policy:always-off;
+                        VerticalLayout {width:parent.visible-width;spacing:Theme.sp-2;alignment:start;
+                            if root.song-count>0: HorizontalLayout{Label{text:@tr("歌曲");horizontal-stretch:1;font-weight:Theme.fw-strong;}
+                                if root.song-count>5:ActionButton{label:@tr("查看全部 {} 首",root.song-count);activated=>{Desk.act("search-section",1);}}}
+                            for idx in min(5,root.song-count):VerticalLayout{TableLine{track:root.songs[idx];number:idx+1;current:root.current-id==self.track.id;selected:self.track.marked;playing:root.playing;select(c,s)=>{root.selected-id=self.track.id;Desk.select(self.track.id,c,s);}play=>{root.play-song(self.track.id);}}}
+                            if Desk.search-albums>0:HorizontalLayout{Label{text:@tr("专辑");horizontal-stretch:1;font-weight:Theme.fw-strong;}
+                                if Desk.search-albums>root.album-preview.length:ActionButton{label:@tr("查看全部 {} 张",Desk.search-albums);activated=>{Desk.act("search-section",2);}}}
+                            if Desk.search-albums>0:AlbumStrip{preview:root.album-preview;}
+                            if Desk.search-artists>0:HorizontalLayout{Label{text:@tr("歌手");horizontal-stretch:1;font-weight:Theme.fw-strong;}
+                                if Desk.search-artists>5:ActionButton{label:@tr("查看全部 {} 位",Desk.search-artists);activated=>{Desk.act("search-section",3);}}}
+                            for a in Desk.artist-preview:MenuEntry{label:a.name;activated=>{Desk.act("group",a.index);}}
+                        }
+                    }
                     list-keys := FocusScope {
                         visible: root.show-song-list;
                         enabled: self.visible;
                         property <int> selected-row: -1;
                         key-pressed(e) => {
+                            if e.modifiers.shift && e.text==Key.F10 && root.selected-id>=0 {Desk.submenu=false;Desk.menu-track=root.selected-id;Desk.menu-request+=1;return accept;}
+                            if e.modifiers.alt && Desk.in-playlist && Desk.sort<0 && (e.text==Key.UpArrow || e.text==Key.DownArrow) {Desk.act(e.text==Key.UpArrow ? "playlist-up" : "playlist-down",root.selected-id);return accept;}
+                            if e.text==Key.Home || e.text==Key.End || e.text==Key.PageUp || e.text==Key.PageDown {
+                                self.selected-row=max(0,min(root.song-count - 1,e.text==Key.Home ? 0 : e.text==Key.End ? root.song-count - 1 : self.selected-row+(e.text==Key.PageUp ? -8 : 8)));
+                                root.selected-id=root.songs[self.selected-row].id;Desk.select(root.selected-id,false,e.modifiers.shift);song-list.ensure-row-visible(self.selected-row,ScrollBehavior.instant);return accept;
+                            }
+                            if e.modifiers.control && (e.text=="a" || e.text=="A") {Desk.act("select-all",0);return accept;}
+                            if e.text==Key.Delete && Desk.in-playlist {Desk.act("playlist-remove",root.selected-id);return accept;}
                             if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
                                 self.selected-row = max(0, min(root.song-count - 1, self.selected-row + (e.text == Key.DownArrow ? 1 : -1)));
-                                root.selected-id = root.songs[self.selected-row].id;
+                                root.selected-id = root.songs[self.selected-row].id;Desk.select(root.selected-id,false,e.modifiers.shift);
                                 song-list.ensure-row-visible(self.selected-row, ScrollBehavior.instant);
                                 return accept;
                             }
@@ -191,14 +378,19 @@ export component DesktopWindow inherits Window {
                         }
                         song-list := ListView {
                             horizontal-scrollbar-policy: always-off;
-                            for item[i] in root.songs: TableLine {
-                                track: item; number: i + 1; current: item.id == root.current-id; playing: root.playing; selected: item.id == root.selected-id;
-                                select => { Theme.keyboard-focus-visible = false; list-keys.focus(); list-keys.selected-row = i; root.selected-id = item.id; }
+                            for item[i] in (root.show-song-list ? root.songs : []): VerticalLayout {
+                                if i==0 && root.page>=9 && root.page<=11:DetailHeader{page:root.page;current-id:root.current-id;compact:root.compact;detail-track:root.detail-track;album-preview:root.album-preview;has-songs:root.song-count>0;}
+                                if i==0 && root.page>=9 && root.page<=11:TableLine{header:true;detail-album:root.page==9;show-artist:root.page!=10 && (root.page!=9 || Desk.compilation);}
+                                if root.page==9 && Desk.multiple-discs && (i==0 || root.songs[max(0,i - 1)].disc!=item.disc):Label{text:@tr("碟 {}",max(1,item.disc));height:Theme.sp-6;color:Theme.muted;font-size:Theme.fs-caption;}
+                                TableLine {recent:root.page==6 && !root.compact;detail-album:root.page==9;show-artist:root.page!=10 && (root.page!=9 || Desk.compilation);
+                                track: item; number: root.page==9 && item.track-number>0 ? item.track-number : i+1; current: item.id == root.current-id; playing: root.playing; selected: item.marked || (Desk.selection-count==0 && item.id == root.selected-id);
+                                select(ctrl,shift) => { Theme.keyboard-focus-visible = false; list-keys.focus(); list-keys.selected-row = i; root.selected-id = item.id;Desk.select(item.id,ctrl,shift); }
                                 play => { root.play-song(item.id); }
+                                }
                             }
                         }
                     }
-                    if root.page == 1 && root.album-count > 0 && root.library-state == 0: ListView {
+                    if root.album-grid && root.album-count > 0 && root.view-state == 0: ListView {
                         horizontal-scrollbar-policy: always-off;
                         for row in root.grids: Rectangle {
                             height: root.tile + Theme.sp-7 + Theme.sp-6;
@@ -207,18 +399,25 @@ export component DesktopWindow inherits Window {
                                 Cover { y: 0px; width: root.tile; height: self.width; track: item; border-radius: Theme.r-md; }
                                 Label { x: 0px; y: root.tile + Theme.sp-2; width: root.tile; height: Theme.icon-size; text: item.album == "" ? @tr("未知专辑") : item.album; font-weight: Theme.fw-strong; }
                                 Label { x: 0px; y: root.tile + Theme.sp-2 + Theme.icon-size; width: root.tile; height: Theme.icon-size; text: item.artist == "" ? @tr("未知歌手") : item.artist; font-size: Theme.fs-secondary; color: Theme.muted; }
+                                album-hit:=TouchArea {accessible-role:button;accessible-label:item.album;clicked=>{Desk.act("to-album",item.id);}}
+                                if album-hit.has-hover: IconControl{ x:root.tile - self.width - Theme.sp-2;y:root.tile - self.height - Theme.sp-2;icon:@image-url("../shared/icons/play.svg");label:@tr("播放专辑");activated=>{Desk.act("play-album",item.id);} }
                             }
                         }
                     }
-                    if root.song-count == 0 || root.library-state != 0: VerticalLayout {
+                    if root.page!=8 && ((root.song-count==0 && Desk.groups.length==0 && !(root.page==10 && root.album-preview.length>0) && (!root.overview || (Desk.search-artists==0 && Desk.search-albums==0))) || root.view-state!=0): VerticalLayout {
                         alignment: center; spacing: Theme.sp-2;
-                        HorizontalLayout { alignment: center; Image { height: Theme.sp-6; width: Theme.sp-6; source: root.library-state == 2 ? @image-url("../shared/icons/triangle-alert.svg") : @image-url("../shared/icons/music.svg"); colorize: root.library-state == 2 ? Theme.danger : Theme.muted; } }
-                        Label { horizontal-alignment: center; text: root.library-state == 2 ? @tr("无法访问文件夹") : root.library-state == 1 ? @tr("正在扫描") : root.query == "" ? @tr("还没有音乐") : @tr("没有找到结果"); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
-                        Label { horizontal-alignment: center; color: Theme.muted; text: root.query != "" ? @tr("试试其他关键词。") : root.library-state == 1 ? @tr("正在读取“{}”中的音乐。", root.locator) : root.library-state == 2 ? @tr("请确认“{}”可以访问，然后重试。", root.locator) : @tr("将歌曲放入“{}”后重新扫描。", root.locator); }
-                        if root.library-state != 1 && root.query == "": HorizontalLayout { alignment: center; ActionButton { label: @tr("重新扫描"); primary: root.current-id < 0; activated => { root.rescan(); } } }
+                        HorizontalLayout { alignment: center; Image { height: Theme.sp-6; width: Theme.sp-6; source: root.view-state == 2 ? @image-url("../shared/icons/triangle-alert.svg") : root.query!="" ? @image-url("../shared/icons/search.svg") : @image-url("../shared/icons/music.svg"); colorize: root.view-state == 2 ? Theme.danger : Theme.muted; } }
+                        Label { horizontal-alignment: center; text: root.view-state == 2 ? @tr("无法访问文件夹") : root.view-state == 1 ? @tr("正在扫描") : root.page==5 ? @tr("还没有收藏的歌曲") : root.page==6 ? @tr("暂无最近播放") : root.page==7 ? @tr("还没有歌单") : root.page==11 ? @tr("歌单中还没有歌曲") : root.query == "" ? @tr("还没有音乐") : @tr("没有找到与“{}”相关的内容",root.query); font-size: Theme.fs-headline; font-weight: Theme.fw-strong; }
+                        Label { horizontal-alignment: center; color: Theme.muted; text: root.query != "" ? @tr("试试其他关键词。") : root.page==5 ? @tr("点击歌曲旁的心形即可收藏。") : root.page==6 ? @tr("播放过的歌曲会出现在这里。") : root.page==7 || root.page==11 ? @tr("在歌曲上右键，选择“添加到歌单”。") : root.view-state == 1 ? @tr("正在读取“{}”中的音乐。", root.locator) : root.view-state == 2 ? @tr("请确认“{}”可以访问，然后重试。", root.locator) : @tr("添加一个存放音乐的文件夹。未完只会读取这些文件，不会上传或修改它们。"); }
+                        if root.view-state != 1 && root.query == "" && (root.page==0 || root.view-state==2): HorizontalLayout { alignment: center; ActionButton { label: root.view-state==2 ? @tr("重新扫描") : @tr("添加文件夹"); primary: root.current-id < 0; activated => { if root.view-state==2 {root.rescan();}else{Desk.act("add-root",0);} } } }
                     }
                 }
             }
+        }
+        if Desk.overlay=="now": NowPlaying{ x:0px;y:0px;width:root.width;height:root.height - Theme.player-height;title:root.current.title;track-id:root.current-id;narrow:root.compact;}
+        if Desk.overlay=="queue": Rectangle{x:0px;y:0px;width:root.width;height:root.height - Theme.player-height;
+            TouchArea{clicked=>{Desk.overlay="";}}
+            QueueDrawer{x:parent.width - self.width;width:360px;height:parent.height;}
         }
         Rectangle {
             x: 0px; y: root.height - Theme.player-height; height: Theme.player-height; width: root.width;
@@ -226,21 +425,24 @@ export component DesktopWindow inherits Window {
             HorizontalLayout {
                 padding-left: Theme.sp-4; padding-right: Theme.sp-4; spacing: Theme.sp-5;
                 HorizontalLayout {
-                    width: root.compact ? 220px : 280px; spacing: Theme.sp-3;
-                    if root.current-id >= 0: Rectangle { width: 52px; Cover { height: self.width; track: root.current; } }
+                    width: root.compact ? 220px : 280px; spacing: Theme.sp-3; cross-axis-alignment:center;
+                    if root.current-id >= 0: Rectangle { width: 52px; height:self.width; Cover { height: self.width; track: root.current; } TouchArea{accessible-role:button;accessible-label:@tr("正在播放");accessible-action-default=>{Desk.act("lyrics",0);}clicked=>{Desk.act("lyrics",0);}} }
                     VerticalLayout {
                         alignment: center;
                         Label { min-width: 0px; text: root.current-id < 0 ? @tr("未在播放") : root.current.title; color: root.current-id < 0 ? Theme.muted : Theme.ink; font-weight: root.current-id < 0 ? Theme.fw-regular : Theme.fw-strong; }
                         if root.current-id >= 0: Label { min-width: 0px; text: root.problem ? @tr("无法播放这首歌曲") : root.current.artist == "" ? @tr("未知歌手") : root.current.artist; color: root.problem ? Theme.danger : Theme.muted; font-size: Theme.fs-secondary; }
                     }
+                    if root.current-id>=0: IconControl {icon:@image-url("../shared/icons/heart.svg");label:Desk.favorite ? @tr("取消收藏") : @tr("收藏");active:Desk.favorite;activated=>{Desk.act("favorite-current",0);}}
                 }
                 VerticalLayout {
                     alignment: center; horizontal-stretch: 1;
                     HorizontalLayout {
                         alignment: center; spacing: Theme.sp-4;
+                        IconControl{icon:@image-url("../shared/icons/shuffle.svg");label:@tr("随机播放");active:Desk.shuffle;enabled:root.current-id>=0;activated=>{Desk.act("shuffle",0);}}
                         IconControl { icon: @image-url("../shared/icons/skip-back.svg"); label: @tr("上一首"); enabled: root.current-id >= 0; activated => { root.skip(-1); } }
                         IconControl { icon: root.playing ? @image-url("../shared/icons/pause.svg") : @image-url("../shared/icons/play.svg"); primary: true; label: root.playing ? @tr("暂停") : @tr("播放"); enabled: root.current-id >= 0 && !root.playback-loading; activated => { root.toggle-play(); } }
                         IconControl { icon: @image-url("../shared/icons/skip-forward.svg"); label: @tr("下一首"); enabled: root.current-id >= 0; activated => { root.skip(1); } }
+                        IconControl{icon:Desk.repeat-mode==2 ? @image-url("../shared/icons/repeat-1.svg") : @image-url("../shared/icons/repeat.svg");label:@tr("循环");active:Desk.repeat-mode!=0;enabled:root.current-id>=0;activated=>{Desk.act("repeat",0);}}
                     }
                     HorizontalLayout {
                         spacing: Theme.sp-2;
@@ -251,6 +453,8 @@ export component DesktopWindow inherits Window {
                 }
                 HorizontalLayout {
                     width: root.compact ? 120px : 280px; alignment: end; cross-axis-alignment: center; spacing: Theme.sp-2;
+                    IconControl{icon:@image-url("../shared/icons/mic-vocal.svg");label:@tr("正在播放");active:Desk.overlay=="now";enabled:root.current-id>=0;activated=>{Desk.act("lyrics",0);}}
+                    IconControl{icon:@image-url("../shared/icons/list-video.svg");label:@tr("播放队列");active:Desk.overlay=="queue";activated=>{Desk.act("queue",0);}}
                     IconControl {
                         icon: root.volume > 0 ? @image-url("../shared/icons/volume-2.svg") : @image-url("../shared/icons/volume-x.svg");
                         label: root.compact ? @tr("音量") : root.volume > 0 ? @tr("静音") : @tr("取消静音");
@@ -267,6 +471,15 @@ export component DesktopWindow inherits Window {
                     }
                     if !root.compact: SeekSlider { width: 96px; value: root.volume; live: true; label: @tr("音量"); committed(v) => { root.change-volume(v); } }
                 }
+            }
+        }
+        if Desk.modal!="": Modal {width:root.width;height:root.height;}
+        if Desk.note!="": Rectangle{
+            x:(root.width - self.width)/2;y:root.height - Theme.player-height - self.height - Theme.sp-4;width:min(root.width - Theme.sp-6,notice.preferred-width+Theme.sp-6);height:Theme.nav-height;background:Theme.inverse-bg;border-radius:Theme.r-md;
+            notice:=HorizontalLayout{spacing:Theme.sp-3;alignment:center;Label{text:Desk.note;color:Theme.inverse-fg;}
+                if Desk.note-action!="":Label{text:Desk.note-action=="relocate" ? @tr("重新定位") : @tr("重试");color:Theme.toast-action;TouchArea{clicked=>{Desk.act("note-action",0);}}}
+                if Desk.show-issues:Label{text:@tr("查看");color:Theme.toast-action;TouchArea{clicked=>{Desk.note="";Desk.modal="scan-issues";Desk.detail="";}}}
+                if Desk.undoable: Label{text:@tr("撤销");color:Theme.toast-action;TouchArea{clicked=>{Desk.act("undo",0);}}}
             }
         }
     }

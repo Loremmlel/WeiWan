@@ -1,0 +1,308 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "../shared/theme.slint";
+import { ActionButton, Label, IconControl } from "../shared/components.slint";
+
+export struct GroupRow { name: string, detail: string, kind: string, count: int, index:int, available:bool }
+export struct QueueRow { title: string, artist: string, time: string, index: int, track:int, glyph:string }
+export struct LyricRow { text: string, translation: string }
+export struct FieldRow { key: string, value: string, original: string }
+export global Desk {
+    in-out property <[GroupRow]> groups;
+    in-out property <[GroupRow]> artist-preview;
+    in-out property <int> search-section;
+    in-out property <int> search-artists;
+    in-out property <int> search-albums;
+    in-out property <[string]> playlists;
+    in-out property <[string]> folders;
+    in-out property <[string]> excluded;
+    in-out property <[QueueRow]> queue;
+    in-out property <string> context;
+    in-out property <string> heading;
+    in-out property <string> notices;
+    in-out property <string> subtitle;
+    in-out property <string> overlay;
+    in-out property <string> modal;
+    in-out property <string> note;
+    in-out property <string> note-action;
+    in-out property <string> detail;
+    in-out property <string> name;
+    in-out property <[FieldRow]> fields;
+    in-out property <[LyricRow]> lyrics;
+    in-out property <int> active-line: -1;
+    in-out property <string> plain;
+    in-out property <string> technical;
+    in-out property <string> artist;
+    in-out property <string> album;
+    in-out property <string> offset;
+    in-out property <image> artwork;
+    in-out property <bool> favorite;
+    in-out property <bool> row-favorite;
+    in-out property <bool> in-playlist;
+    in-out property <int> menu-request;
+    in-out property <bool> submenu;
+    in-out property <int> menu-track: -1;
+    in-out property <bool> multiple-discs;
+    in-out property <bool> album-cover-active;
+    in-out property <bool> compilation;
+    in-out property <string> detail-artist;
+    in-out property <[string]> crumbs;
+    in-out property <string> lyric-source;
+    in-out property <string> edit-cover;
+    in-out property <image> edit-art;in-out property <bool> repaired-tag;
+    in-out property <string> original-cover;
+    in-out property <bool> edit-dirty;
+    in-out property <bool> replace-import;
+    changed edit-cover=>{if modal=="edit"{act("edit-changed",0);act("edit-art",0);}}
+    in-out property <bool> shuffle;
+    in-out property <int> repeat-mode;
+    in-out property <bool> tray: true;
+    in-out property <bool> restore: true;
+    in-out property <bool> startup: true;
+    in-out property <bool> monitor: true;
+    in-out property <int> theme-mode;
+    in-out property <int> cache-limit: 128;
+    in-out property <string> cache-used;
+    in-out property <bool> scanning;
+    in-out property <[string]> scan-issues;
+    in-out property <bool> show-issues;
+    in-out property <bool> scan-paused;
+    in-out property <int> discovered;
+    in-out property <int> selection-count;
+    in-out property <int> sort;
+    in-out property <bool> descending;
+    in-out property <bool> undoable;
+    callback act(string,int);
+    callback select(int,bool,bool);
+    callback move(string,int,int);
+    in-out property <int> cover-generation;
+    pure callback thumbnail(int,int)->image;
+    public pure function backup-summary(s:int,l:int,f:int,c:int)->string {return @tr("{} 首歌曲、{} 个歌单、{} 首收藏、{} 条修正。",s,l,f,c);}
+    public pure function duration(minutes:int)->string{return minutes<60 ? @tr("{} 分钟",minutes) : mod(minutes,60)==0 ? @tr("{} 小时",floor(minutes/60)) : @tr("{} 小时 {} 分钟",floor(minutes/60),mod(minutes,60));}
+    public pure function recent-date(code:int, time:string,year:int,month:int,day:int)->string{return code==0 ? @tr("今天 {}",time) : code==1 ? @tr("昨天") : code==2 ? @tr("{}月{}日",month,day) : @tr("{}年{}月{}日",year,month,day);}
+    public pure function section(p:int)->string {return p==1 ? @tr("专辑") : p==3 ? @tr("歌手") : p==4 ? @tr("文件夹") : p==5 ? @tr("收藏") : p==6 ? @tr("最近播放") : p==7 ? @tr("歌单") : @tr("歌曲");}
+    public pure function message(code:string,name:string,n:int)->string{
+        return code=="five-errors" ? @tr("连续五首歌曲无法播放，已暂停。") :
+        code=="lyric-user" ? @tr("歌词来源：已导入文件") : code=="lyric-lrc" ? @tr("歌词来源：同目录 LRC 文件") : code=="lyric-embedded" ? @tr("歌词来源：内嵌歌词") : code=="collection-info" ? @tr("{} 首 · {}",n,name) : code=="scanned" ? @tr("扫描完成：新增 {} 首，更新 / 缺失 / 失败：{}",n,name) :
+        code=="appended" ? @tr("已添加 {} 首到播放队列",n) : code=="inserted" ? @tr("将在下一首播放") :
+        code=="added" ? @tr("已添加 {} 首到“{}”",n,name) : code=="duplicate" ? @tr("已在歌单中") : code=="undo" ? @tr("已更新{}",name) :
+        code=="no-output" ? @tr("没有可用的音频输出设备") : code=="unreadable" ? @tr("无法读取 · {}",name) : code=="corrupt" ? @tr("文件可能已损坏 · {}",name) : code=="cancel-scan" ? @tr("已取消扫描，已发现的歌曲会保留") : code=="disconnected" ? @tr("音频设备已断开，播放已暂停") : code=="database" ? @tr("请从备份恢复音乐库，或使用新版未完打开。数据目录：{}",name) : code=="unknown-artist" ? @tr("未知歌手") : code=="unknown-album" ? @tr("未知专辑") :
+        code=="missing" ? @tr("找不到这首歌的文件") : code=="name" ? @tr("请输入歌单名") :
+        code=="unsupported" ? @tr("不支持这种音频格式") : code=="confirm-root" ? @tr("从音乐库移除“{}”？歌单和收藏中的引用会保留。",name) :
+        code=="confirm-list" ? @tr("删除歌单“{}”？音乐文件会保留。",name) : code=="confirm-history" ? @tr("清除全部最近播放记录？") :
+        code=="artist-info" ? @tr("{} 张专辑 · {} 首参与歌曲",n,name) : code=="empty-title" ? @tr("请输入歌曲标题。") :
+        code=="created" ? @tr("已创建“{}”",name) : code=="saved" ? @tr("已保存") : code=="queue" ? @tr("播放队列") :
+        code=="playlist" ? @tr("歌单") : code=="bad-number" ? @tr("请输入有效的数字。") : @tr("操作未完成，请重试或查看诊断日志。");
+    }
+}
+
+export component MenuEntry inherits Rectangle {
+    in property <string> label; in property <bool> danger;
+    callback activated;
+    height: Theme.sp-6; background: area.has-hover || keys.has-focus ? Theme.hover : transparent;
+    border-radius: Theme.r-sm;
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { activated(); }
+    forward-focus: keys;
+    keys := FocusScope { key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.activated(); return accept; } return reject; } }
+    preferred-width: lbl.preferred-width + 2*Theme.sp-3;
+    lbl := Label { x: Theme.sp-3; width: root.width - 2*self.x; text: root.label; color: root.danger ? Theme.danger : Theme.ink; }
+    area := TouchArea { clicked => { root.activated(); } }
+}
+
+component SettingLine inherits HorizontalLayout {
+    in property <string> label;
+    min-height: 56px; spacing: Theme.sp-3; cross-axis-alignment: center;
+    Label { text: parent.label; horizontal-stretch: 1; }
+    @children
+}
+
+export component SettingsPage inherits ScrollView {
+    horizontal-scrollbar-policy: always-off;
+    VerticalLayout {
+        width: min(root.visible-width - Theme.sp-4,720px); spacing: Theme.sp-1; alignment: start;
+        Label { text: @tr("音乐库"); font-weight: Theme.fw-strong; font-size: Theme.fs-headline; height: Theme.sp-7; }
+        for folder[i] in Desk.folders: SettingLine { label: folder; ActionButton { label: @tr("移除"); activated => { Desk.act("remove-root",i); } } }
+        HorizontalLayout { alignment: start; spacing: Theme.sp-2;
+            ActionButton { label: @tr("添加文件夹"); activated => { Desk.act("add-root",0); } }
+            ActionButton { label: @tr("重新扫描"); enabled: !Desk.scanning; activated => { Desk.act("scan",0); } }
+        }
+        SettingLine { label: @tr("启动时检查变化"); ActionButton { label: Desk.startup ? @tr("开启") : @tr("关闭"); activated => {Desk.act("startup",0);} } }
+        SettingLine { label: @tr("监视文件夹变化"); ActionButton { label: Desk.monitor ? @tr("开启") : @tr("关闭"); activated => {Desk.act("monitor",0);} } }
+        SettingLine { label: @tr("排除的文件夹"); ActionButton { label: @tr("添加"); activated => {Desk.act("exclude",0);} } }
+        for path[i] in Desk.excluded: SettingLine { label: path; ActionButton { label: @tr("移除"); activated => {Desk.act("include",i);} } }
+        Label { text: @tr("播放"); font-weight: Theme.fw-strong; font-size: Theme.fs-headline; height: Theme.sp-7; }
+        SettingLine { label: @tr("关闭窗口时"); ActionButton { label: Desk.tray ? @tr("隐藏到托盘并继续播放") : @tr("退出"); activated => {Desk.act("tray",0);} } }
+        SettingLine { label: @tr("启动时恢复上次的播放队列"); ActionButton { label: Desk.restore ? @tr("开启") : @tr("关闭"); activated => {Desk.act("restore",0);} } }
+        Label { text: @tr("外观"); font-weight: Theme.fw-strong; font-size: Theme.fs-headline; height: Theme.sp-7; }
+        SettingLine { label: @tr("主题");
+            for name[i] in [@tr("跟随系统"),@tr("浅色"),@tr("深色")]: ActionButton { label: name; enabled: Desk.theme-mode != i; activated => {Desk.act("theme",i);} }
+        }
+        SettingLine { label: @tr("减少动态效果"); ActionButton { label: Theme.reduce-motion ? @tr("开启") : @tr("关闭"); activated => {Desk.act("motion",0);} } }
+        SettingLine { label: @tr("封面缓存 · {}",Desk.cache-used); ActionButton { label: @tr("{} MB",Desk.cache-limit); activated => {Desk.act("cache-limit",0);} } ActionButton {label:@tr("清除缓存");activated=>{Desk.act("clear-cache",0);}} }
+        SettingLine { label: @tr("数据"); ActionButton {label:@tr("导出备份…");activated=>{Desk.act("export",0);}} ActionButton {label:@tr("导入备份…");activated=>{Desk.act("import",0);}} }
+        SettingLine { label: @tr("诊断"); ActionButton {label:@tr("导出诊断日志…");activated=>{Desk.act("export-log",0);}} ActionButton {label:@tr("清除日志");activated=>{Desk.act("clear-log",0);}} }
+        SettingLine { label: @tr("未完 · Weiwan"); ActionButton {label:@tr("关于");activated=>{Desk.act("nav",2);}} }
+    }
+}
+
+export component QueueDrawer inherits Rectangle {
+    background: Theme.surface;
+    Rectangle { x:0px; width:Theme.hairline; background:Theme.rule; }
+    VerticalLayout { padding:Theme.sp-4; spacing:Theme.sp-2;
+        HorizontalLayout { cross-axis-alignment:center;
+            Label {text:@tr("播放队列");font-size:Theme.fs-headline;font-weight:Theme.fw-strong;horizontal-stretch:1;}
+            ActionButton {label:@tr("清空"); enabled:Desk.queue.length>1; activated=>{Desk.act("queue-clear",0);} }
+            ActionButton {label:@tr("关闭");activated=>{Desk.overlay="";}}
+        }
+        if Desk.context!="":Label {text:@tr("来自：{}",Desk.context);color:Theme.muted;height:Theme.sp-5;}
+        if Desk.queue.length == 0: Label {text:@tr("没有待播放的歌曲");color:Theme.muted;}
+        ListView { horizontal-scrollbar-policy:always-off;
+            for row[i] in Desk.queue: VerticalLayout {
+                if i<=1: Label {text:i==0 ? @tr("正在播放") : @tr("接下来");font-size:Theme.fs-caption;color:Theme.muted;height:Theme.sp-6;}
+                Rectangle {
+                    height:Theme.row-height; background:i==0 ? Theme.selected : hit.has-hover ? Theme.hover : transparent; border-radius:Theme.r-sm;
+                    hit := TouchArea {double-clicked=>{Desk.act("queue-jump",row.index);}}
+                    HorizontalLayout {padding-left:Theme.sp-2;padding-right:Theme.sp-2;spacing:Theme.sp-2;cross-axis-alignment:center;
+                        if i>0: Rectangle{width:Theme.sp-5;height:Theme.row-height;
+                            Image{width:Theme.sp-4;source:@image-url("../shared/icons/grip-vertical.svg");colorize:Theme.muted;}
+                            TouchArea{mouse-cursor:grab;pointer-event(e)=>{if e.kind==PointerEventKind.up && e.button==PointerEventButton.left {Desk.move("queue",row.index,row.index+round((self.mouse-y - self.pressed-y)/Theme.row-height));}}}
+                        }
+                        Rectangle{width:Theme.sp-6;height:self.width;border-radius:Theme.r-sm;clip:true;background:Theme.sage;property<image> art:Desk.thumbnail(row.track,Desk.cover-generation);
+                            if self.art.width>0:Image{width:parent.width;height:parent.height;source:parent.art;image-fit:cover;}
+                            if self.art.width==0:Label{text:row.glyph;horizontal-alignment:center;color:Theme.muted;}
+                        }
+                        VerticalLayout {alignment:center;horizontal-stretch:1; Label{text:row.title;font-weight:i==0 ? Theme.fw-strong : Theme.fw-regular;min-width:0px;} Label{text:row.artist;color:Theme.muted;font-size:Theme.fs-caption;min-width:0px;} }
+                        Label{text:row.time;font-size:Theme.fs-caption;color:Theme.muted;}
+                        if i>0: HorizontalLayout {
+                            for icon[j] in [@image-url("../shared/icons/arrow-up.svg"),@image-url("../shared/icons/arrow-down.svg"),@image-url("../shared/icons/x.svg")]: Rectangle {
+                                width:Theme.sp-5; height:Theme.sp-6; Image{width:Theme.sp-4;source:icon;colorize:Theme.muted;}
+                                TouchArea{accessible-role:button;accessible-label:j==0 ? @tr("上移") : j==1 ? @tr("下移") : @tr("移除"); clicked=>{Desk.act(j==0 ? "queue-up" : j==1 ? "queue-down" : "queue-remove",row.index);} }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if Desk.queue.length==1: Label{text:@tr("接下来 · 没有待播放的歌曲");color:Theme.muted;height:Theme.sp-6;}
+    }
+}
+
+export component NowPlaying inherits Rectangle {
+    in property <string> title;in property <int> track-id;
+    background:Theme.paper;TouchArea{}
+    in property <bool> narrow:self.width<1000px;
+    private property <length> inset:root.narrow ? Theme.sp-6 : max(48px,(root.width - 1120px)/2);
+    back:=ActionButton{x:root.inset;y:Theme.sp-3;width:84px;label:@tr("返回");activated=>{Desk.overlay="";}}
+    art:=Rectangle {x:root.inset;y:back.y+back.height+Theme.sp-4;width:root.narrow ? 160px : min(440px,min((root.width - 2*root.inset)*0.36,root.height - 238px));height:self.width;background:Theme.sage;border-radius:Theme.r-lg;clip:true;
+        if Desk.artwork.width>0: Image{width:parent.width;height:parent.height;source:Desk.artwork;image-fit:cover;}
+        if Desk.artwork.width==0: Image{width:Theme.sp-8;source:@image-url("../shared/icons/disc-3.svg");colorize:Theme.muted;}
+    }
+    info:=VerticalLayout{x:root.narrow ? art.x+art.width+Theme.sp-6 : art.x;y:root.narrow ? art.y : art.y+art.height+Theme.sp-3;
+        width:root.narrow ? root.width - self.x - root.inset : art.width;height:self.preferred-height;spacing:Theme.sp-2;
+        Label{text:root.title;font-size:Theme.fs-headline;font-weight:Theme.fw-strong;}
+        HorizontalLayout{alignment:start;spacing:Theme.sp-1;
+            Label{text:Desk.artist=="" ? @tr("未知歌手") : Desk.artist;color:Theme.accent-text;TouchArea{clicked=>{Desk.act("to-artist",root.track-id);}}}
+            Label{text:@tr("·");color:Theme.muted;} Label{text:Desk.album=="" ? @tr("未知专辑") : Desk.album;color:Theme.accent-text;TouchArea{clicked=>{Desk.act("to-album",root.track-id);}}}
+        }
+        Label{text:Desk.technical;color:Theme.muted;font-size:Theme.fs-caption;}
+        HorizontalLayout {alignment:start;spacing:Theme.sp-2;
+            IconControl{icon:@image-url("../shared/icons/heart.svg");label:Desk.favorite ? @tr("取消收藏") : @tr("收藏");active:Desk.favorite;activated=>{Desk.act("favorite-current",0);}}
+            IconControl{icon:@image-url("../shared/icons/list-music.svg");label:@tr("添加到歌单");activated=>{Desk.act("pick",root.track-id);}}
+            IconControl{icon:@image-url("../shared/icons/pencil.svg");label:@tr("编辑信息");activated=>{Desk.act("edit",root.track-id);}}
+            IconControl{icon:@image-url("../shared/icons/file-text.svg");label:@tr("导入歌词文件");activated=>{Desk.act("import-lyrics",0);}}
+        }
+    }
+    VerticalLayout {x:root.narrow ? root.inset : art.x+art.width+Theme.sp-8;y:root.narrow ? art.y+art.height+Theme.sp-4 : art.y;
+        width:root.width - self.x - root.inset;height:root.height - self.y - root.inset;spacing:Theme.sp-2;
+                if Desk.lyrics.length>0: list := ListView {
+                    horizontal-scrollbar-policy:always-off;
+                    in property <int> active:Desk.active-line;
+                    changed active=>{if self.active>=0 {self.ensure-row-visible(self.active,ScrollBehavior.instant);}}
+                    for line[i] in Desk.lyrics: Rectangle {height:line.translation=="" ? Theme.sp-7 : Theme.sp-8;
+                        VerticalLayout {alignment:center;
+                            Label{text:line.text;font-size:Theme.fs-lyric;font-weight:i==Desk.active-line ? Theme.fw-strong : Theme.fw-regular;color:i==Desk.active-line ? Theme.accent-text : Theme.muted;}
+                            if line.translation!="": Label{text:line.translation;font-size:Theme.fs-lyric-trans;color:Theme.muted;}
+                        }
+                        TouchArea{accessible-role:button;accessible-label:i==Desk.active-line ? @tr("当前歌词：{}",line.text) : line.text;accessible-action-default=>{Desk.act("line",i);}clicked=>{Desk.act("line",i);}}
+                    }
+                }
+                if Desk.lyrics.length==0 && Desk.plain!="": ScrollView {horizontal-scrollbar-policy:always-off;
+                    Label {width:parent.visible-width; text:Desk.plain=="" ? @tr("暂无歌词") : Desk.plain;wrap:word-wrap;font-size:Theme.fs-lyric;color:Theme.muted;}
+                }
+                if Desk.lyrics.length==0 && Desk.plain=="":VerticalLayout{alignment:center;spacing:Theme.sp-2;
+                    Image{height:Theme.sp-6;source:@image-url("../shared/icons/mic-vocal.svg");colorize:Theme.muted;}
+                    Label{text:@tr("暂无歌词");horizontal-alignment:center;font-size:Theme.fs-headline;color:Theme.muted;}
+                    HorizontalLayout{alignment:center;ActionButton{label:@tr("导入歌词文件…");activated=>{Desk.act("import-lyrics",0);}}}
+                }
+                if Desk.lyric-source!="":Label{text:Desk.lyric-source;color:Theme.muted;font-size:Theme.fs-caption;height:Theme.sp-5;}
+                if Desk.lyrics.length>0:HorizontalLayout {alignment:center;spacing:Theme.sp-2;
+                    ActionButton{label:@tr("提前 0.5 秒");activated=>{Desk.act("offset",1);}}
+                    Label{text:Desk.offset;color:Theme.muted;}
+                    ActionButton{label:@tr("延后 0.5 秒");activated=>{Desk.act("offset",-1);}}
+                }
+    }
+}
+
+component Input inherits Rectangle {
+    in property<bool> initial-focus;
+    init=>{if initial-focus{input.focus();}}
+    in-out property <string> value <=> input.text;
+    height:Theme.field-height;border-radius:Theme.r-sm;background:Theme.surface;border-width:input.has-focus ? Theme.focus-ring : Theme.hairline;border-color:input.has-focus ? Theme.accent-text : Theme.rule-strong;
+    forward-focus:input;
+    input:=TextInput{x:Theme.field-padding;width:parent.width - 2*self.x;single-line:true;vertical-alignment:center;color:Theme.ink;font-size:Theme.fs-body;edited=>{root.edited(self.text);}}
+    callback edited(string);
+}
+export component Modal inherits Rectangle {
+    background:Theme.scrim; TouchArea {}
+    Rectangle {
+        width:Desk.modal=="edit" ? 560px : 440px;
+        height:min(root.height - Theme.sp-6,body.preferred-height);
+        background:Theme.surface;border-radius:Theme.r-lg;
+        body:=VerticalLayout {padding:Theme.sp-5;spacing:Theme.sp-3;alignment:start;
+            Label{font-size:Theme.fs-headline;font-weight:Theme.fw-strong;text:
+                Desk.modal=="edit" ? @tr("编辑歌曲信息") : Desk.modal=="new" ? @tr("新建歌单") : Desk.modal=="rename" ? @tr("重命名歌单") :
+                Desk.modal=="scan-issues" ? @tr("扫描问题") : Desk.modal=="pick" ? @tr("添加到歌单") : Desk.modal=="import" ? @tr("导入备份") : Desk.modal=="database" ? @tr("无法打开音乐库") :
+                Desk.modal=="remove-root" ? @tr("移除音乐文件夹") : Desk.modal=="clear-history" ? @tr("清除最近播放") : @tr("删除歌单"); }
+            if Desk.detail!="": Label{text:Desk.detail;wrap:word-wrap;color:Theme.muted;}
+            if Desk.modal=="new" || Desk.modal=="rename": Input{value<=>Desk.name;initial-focus:true;}
+            if Desk.modal=="edit": VerticalLayout {spacing:Theme.sp-2;
+                HorizontalLayout {spacing:Theme.sp-3;
+                    VerticalLayout{width:110px;alignment:start;spacing:Theme.sp-2;
+                        Rectangle{height:110px;background:Theme.sage;border-radius:Theme.r-md;clip:true;
+                            if Desk.edit-art.width>0:Image{width:parent.width;height:parent.height;source:Desk.edit-art;image-fit:cover;}
+                            if Desk.edit-art.width==0:Image{width:Theme.sp-7;source:@image-url("../shared/icons/disc-3.svg");colorize:Theme.muted;}
+                        }
+                        ActionButton{label:@tr("更换封面…");activated=>{Desk.act("edit-cover",0);}}
+                        ActionButton{label:@tr("还原封面");enabled:Desk.edit-cover!="";activated=>{Desk.edit-cover="";}}
+                        if Desk.repaired-tag:Label{text:@tr("已修复标签编码");wrap:word-wrap;color:Theme.muted;font-size:Theme.fs-caption;}
+                    }
+                    VerticalLayout{spacing:Theme.sp-2;for field[i] in Desk.fields: HorizontalLayout {spacing:Theme.sp-2;cross-axis-alignment:center;
+                    Label{width:64px;horizontal-alignment:right;text:field.key=="title" ? @tr("标题") : field.key=="artist" ? @tr("歌手") : field.key=="album" ? @tr("专辑") : field.key=="album_artist" ? @tr("专辑歌手") : field.key=="disc" ? @tr("碟号") : field.key=="number" ? @tr("曲号") : field.key=="year" ? @tr("年份") : @tr("流派");}
+                    Input {horizontal-stretch:1;value:field.value;initial-focus:i==0;edited(v)=>{field.value=v;Desk.act("edit-changed",0);}}
+                    ActionButton {label:@tr("还原");enabled:field.value!=field.original;activated=>{field.value=field.original;Desk.act("edit-changed",0);}}
+                }
+                    }
+                }
+                Label{text:@tr("只修改未完中的显示，不会改动音频文件。");color:Theme.muted;font-size:Theme.fs-caption;}
+            }
+            if Desk.modal=="scan-issues":ListView{height:min(260px,Desk.scan-issues.length*Theme.sp-6);horizontal-scrollbar-policy:always-off;for issue in Desk.scan-issues:Label{text:issue;height:Theme.sp-6;}}
+            if Desk.modal=="import":VerticalLayout{spacing:Theme.sp-2;
+                HorizontalLayout{alignment:start;spacing:Theme.sp-2;ActionButton{label:@tr("合并");enabled:Desk.replace-import;activated=>{Desk.replace-import=false;}}ActionButton{label:@tr("替换");enabled:!Desk.replace-import;activated=>{Desk.replace-import=true;}}}
+                Label{text:Desk.replace-import ? @tr("替换本机歌单、收藏和修正。导入前会自动备份。") : @tr("保留本机修正和同 ID 歌单，补入其余数据。");wrap:word-wrap;color:Theme.muted;}
+            }
+            if Desk.modal=="pick": ListView {height:min(280px,(Desk.playlists.length+1)*Theme.nav-height);horizontal-scrollbar-policy:always-off;
+                for name[i] in Desk.playlists: MenuEntry {label:name;activated=>{Desk.act("add-to-list",i);}}
+            }
+            HorizontalLayout {alignment:end;spacing:Theme.sp-2;
+                if Desk.modal=="database":ActionButton{label:@tr("打开数据文件夹");activated=>{Desk.act("data-folder",0);}}
+                if Desk.modal=="database":ActionButton{label:@tr("复制详细信息");activated=>{Desk.act("copy-error",0);}}
+                if Desk.modal=="database":ActionButton{label:@tr("重试");activated=>{Desk.act("retry-db",0);}}
+                ActionButton {label:Desk.modal=="database" ? @tr("退出") : Desk.modal=="scan-issues" ? @tr("关闭") : @tr("取消");activated=>{Desk.act("cancel-dialog",0);}}
+                if Desk.modal!="database" && Desk.modal!="scan-issues": ActionButton {label:Desk.modal=="edit" || Desk.modal=="rename" ? @tr("保存") : Desk.modal=="pick" || Desk.modal=="new" ? @tr("新建歌单") : Desk.modal=="remove-root" ? @tr("移除") : Desk.modal=="clear-history" ? @tr("清除") : Desk.modal=="import" ? @tr("导入") : @tr("删除");
+                    primary:true;enabled:Desk.modal=="edit" ? Desk.edit-dirty : (Desk.modal!="new" && Desk.modal!="rename") || Desk.name!="";
+                    activated=>{Desk.act("confirm",0);}
+                }
+            }
+        }
+    }
+}

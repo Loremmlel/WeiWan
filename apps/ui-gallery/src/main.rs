@@ -18,6 +18,7 @@ mod interaction_tests;
 #[cfg(windows)]
 mod private_desktop;
 
+mod desktop_fixture;
 const DESKTOP: &[&str] = &[
     "components",
     "songs",
@@ -29,6 +30,35 @@ const DESKTOP: &[&str] = &[
     "search-empty",
     "player-bar-idle",
     "sidebar-rail",
+    "songs-multiselect",
+    "album-detail",
+    "album-detail-2disc",
+    "album-detail-compilation",
+    "artists",
+    "artist-detail",
+    "folders-root",
+    "folder-sub",
+    "favorites",
+    "favorites-empty",
+    "recent",
+    "playlists",
+    "playlists-empty",
+    "playlist-detail",
+    "playlist-empty",
+    "now-playing-lrc",
+    "now-playing-plain",
+    "now-playing-no-lyrics",
+    "now-playing-narrow",
+    "queue-drawer",
+    "queue-empty",
+    "context-menu",
+    "context-menu-submenu",
+    "dialog-edit-metadata",
+    "dialog-confirm-delete",
+    "dialog-new-playlist",
+    "dialog-db-error",
+    "toast-undo",
+    "settings",
 ];
 const MOBILE: &[&str] = &[
     "components",
@@ -65,6 +95,14 @@ fn fixtures(n: usize) -> Vec<TrackFile> {
                 title: s.title.clone(),
                 artist: s.artist.clone(),
                 album,
+                tags: weiwan_library::tags::Details {
+                    album_artists: if group == 0 {
+                        Vec::new()
+                    } else {
+                        vec![sample[group % sample.len()].artist.clone()]
+                    },
+                    ..Default::default()
+                },
                 duration_ms: Some(s.seconds * 1000),
                 cover: (i == 0).then(|| {
                     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/ui/cover.png")
@@ -353,9 +391,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => return Err("invalid layout".into()),
     };
     if !allowed.contains(&screen) {
-        return Err(format!("unknown M0 screen: {screen}").into());
+        return Err(format!("unknown Gallery screen: {screen}").into());
     }
-    let tracks: usize = arg("--tracks").unwrap_or("10000").parse()?;
+    let tracks: usize = arg("--tracks")
+        .unwrap_or(if flag("--benchmark") || flag("--measure-idle") {
+            "10000"
+        } else {
+            "80"
+        })
+        .parse()?;
     if screen == "components" {
         let ui = ComponentGallery::new()?;
         ui.global::<Theme>().set_font_scale(font_scale);
@@ -412,38 +456,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ui = DesktopWindow::new()?;
     ui.global::<DesktopTheme>().set_font_scale(font_scale);
     ui.global::<DesktopTheme>().set_dark(dark);
-    let populated = !matches!(
-        screen,
-        "first-run" | "songs-scanning" | "folder-inaccessible"
-    );
-    let data = LibraryView::install(&ui, fixtures(if populated { tracks } else { 0 }));
-    ui.set_locator(r"E:\音乐".into());
-    match screen {
-        "albums" => ui.set_page(1),
-        "sidebar-rail" => ui.set_compact(true),
-        "songs-scanning" => ui.set_library_state(1),
-        "folder-inaccessible" => ui.set_library_state(2),
-        "search-empty" | "search-results" => {
-            let query = if screen == "search-empty" {
-                "无此项目"
-            } else {
-                "夜"
-            };
-            ui.set_query(query.into());
-            ui.set_search_open(true);
-            data.filter(&ui, query);
-        }
-        "songs" => {
-            if let Some(row) = data.row(1) {
-                ui.set_current_id(1);
-                ui.set_current(row);
-                ui.set_fraction(62.0 / 299.0);
-                ui.set_elapsed("1:02".into());
-                ui.set_total("4:59".into());
-            }
-        }
-        _ => {}
-    }
+    let data = desktop_fixture::show(&ui, screen, tracks);
     if flag("--benchmark") {
         return benchmark(ui, data, size, started);
     }

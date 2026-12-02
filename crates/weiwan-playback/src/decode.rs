@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rubato::{FftFixedInOut, Resampler};
 use symphonia::{
     core::{
-        audio::SampleBuffer,
+        audio::{Channels, SampleBuffer},
         codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder},
         errors::Error,
         formats::{FormatReader, SeekMode, SeekTo},
@@ -23,7 +23,10 @@ pub struct AudioReader {
     decoder: Box<dyn Decoder>,
     id: u32,
     pub rate: u32,
+    /// Number of interleaved output channels after an optional surround fold-down.
     pub channels: usize,
+    pub source_channels: usize,
+    mix: Option<StereoMix>,
     pub duration: Option<Duration>,
     pub codec: &'static str,
     time_base: Option<TimeBase>,
@@ -70,6 +73,8 @@ impl AudioReader {
             id,
             rate: 0,
             channels: 0,
+            source_channels: 0,
+            mix: None,
             duration,
             codec,
             time_base,
@@ -125,12 +130,13 @@ impl AudioReader {
                 Err(error) => return Err(error.into()),
             };
             let spec = *audio.spec();
+            self.source_channels = spec.channels.count();
             ensure!(
-                spec.rate > 0 && (1..=2).contains(&spec.channels.count()),
-                "expected mono or stereo audio"
+                spec.rate > 0 && self.source_channels > 0,
+                "empty signal layout"
             );
             self.rate = spec.rate;
-            self.channels = spec.channels.count();
+            self.channels = self.source_channels.min(2);
             let count = audio.frames();
             let skip = self.discard.min(count);
             self.discard -= skip;
@@ -139,7 +145,14 @@ impl AudioReader {
             }
             let mut buffer = SampleBuffer::<f32>::new(count as u64, spec);
             buffer.copy_interleaved_ref(audio);
-            return Ok(Some(buffer.samples()[skip * self.channels..].to_vec()));
+            let samples = &buffer.samples()[skip * self.source_channels..];
+            if self.source_channels <= 2 {
+                return Ok(Some(samples.to_vec()));
+            }
+            if self.mix.as_ref().is_none_or(|m| m.layout != spec.channels) {
+                self.mix = Some(StereoMix::new(spec.channels));
+            }
+            return Ok(Some(self.mix.as_ref().unwrap().convert(samples)));
         }
     }
 
@@ -173,6 +186,71 @@ impl AudioReader {
     }
 }
 
+/// Symphonia interleaves channels in mask-bit order. Preserve front L/R, fold
+/// the centre and surrounds down at -3 dB, and leave out the effects channel.
+struct StereoMix {
+    layout: Channels,
+    weights: Vec<[f32; 2]>,
+}
+impl StereoMix {
+    fn new(layout: Channels) -> Self {
+        let side = std::f32::consts::FRAC_1_SQRT_2;
+        let left = Channels::SIDE_LEFT
+            | Channels::REAR_LEFT
+            | Channels::FRONT_LEFT_CENTRE
+            | Channels::TOP_FRONT_LEFT
+            | Channels::TOP_REAR_LEFT
+            | Channels::REAR_LEFT_CENTRE
+            | Channels::FRONT_LEFT_WIDE
+            | Channels::FRONT_LEFT_HIGH;
+        let right = Channels::SIDE_RIGHT
+            | Channels::REAR_RIGHT
+            | Channels::FRONT_RIGHT_CENTRE
+            | Channels::TOP_FRONT_RIGHT
+            | Channels::TOP_REAR_RIGHT
+            | Channels::REAR_RIGHT_CENTRE
+            | Channels::FRONT_RIGHT_WIDE
+            | Channels::FRONT_RIGHT_HIGH;
+        let mut weights: Vec<_> = layout
+            .iter()
+            .map(|ch| {
+                if ch == Channels::FRONT_LEFT {
+                    [1., 0.]
+                } else if ch == Channels::FRONT_RIGHT {
+                    [0., 1.]
+                } else if left.contains(ch) {
+                    [side, 0.]
+                } else if right.contains(ch) {
+                    [0., side]
+                } else if ch.intersects(Channels::LFE1 | Channels::LFE2) {
+                    [0., 0.]
+                } else {
+                    [side, side]
+                }
+            })
+            .collect();
+        let left_sum: f32 = weights.iter().map(|s| s[0]).sum();
+        let right_sum: f32 = weights.iter().map(|s| s[1]).sum();
+        let gain = 1. / left_sum.max(right_sum).max(1.);
+        for w in &mut weights {
+            w[0] *= gain;
+            w[1] *= gain;
+        }
+        Self { layout, weights }
+    }
+    fn convert(&self, samples: &[f32]) -> Vec<f32> {
+        let mut output = Vec::with_capacity(samples.len() / self.weights.len() * 2);
+        for frame in samples.chunks_exact(self.weights.len()) {
+            let mut stereo = [0., 0.];
+            for (sample, weight) in frame.iter().zip(&self.weights) {
+                stereo[0] += sample * weight[0];
+                stereo[1] += sample * weight[1];
+            }
+            output.extend(stereo);
+        }
+        output
+    }
+}
 fn make_decoder(params: &CodecParameters) -> Result<(Box<dyn Decoder>, &'static str)> {
     if params.codec == CODEC_TYPE_AAC
         && let Some(config) = params.extra_data.as_deref()
@@ -388,6 +466,28 @@ mod tests {
         assert!(!signals_sbr(&[0x13, 0x90, 0x56, 0xe5, 0x00]).unwrap());
     }
 
+    #[test]
+    fn surround_fold_down_preserves_sides_centres_and_headroom() {
+        let mix = StereoMix::new(
+            Channels::FRONT_LEFT
+                | Channels::FRONT_RIGHT
+                | Channels::FRONT_CENTRE
+                | Channels::LFE1
+                | Channels::REAR_LEFT
+                | Channels::REAR_RIGHT,
+        );
+        let left = mix.convert(&[0., 0., 0., 0., 1., 0.]);
+        let right = mix.convert(&[0., 0., 0., 0., 0., 1.]);
+        let centre = mix.convert(&[0., 0., 1., 0., 0., 0.]);
+        assert!(left[0] > 0. && left[1] == 0. && right[0] == 0. && right[1] == left[0]);
+        assert_eq!(centre, [left[0], right[1]]);
+        assert_eq!(mix.convert(&[0., 0., 0., 1., 0., 0.]), [0., 0.]);
+        assert!(
+            mix.convert(&[1.; 6])
+                .iter()
+                .all(|x| (*x - 1.).abs() < 0.00001)
+        );
+    }
     fn open_bytes(data: Vec<u8>, ext: &str) -> AudioReader {
         let stream = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
         AudioReader::from_stream(stream, Hint::new().with_extension(ext)).unwrap()

@@ -25,3 +25,11 @@ Thumbs.db
 !/docs/screenshots/m0/desktop-albums-dark-860x560@1.png
 !/docs/screenshots/m0/mobile-library-songs-light-412x915@2.png
 
+# M1 的完整窗口矩阵可重建，保留桌面功能和两款主题的代表样例。
+/docs/screenshots/m1/*.png
+!/docs/screenshots/m1/desktop-album-detail-compilation-light-1200x760@1.png
+!/docs/screenshots/m1/desktop-now-playing-lrc-dark-1200x760@1.png
+!/docs/screenshots/m1/desktop-queue-drawer-light-860x560@1.png
+!/docs/screenshots/m1/desktop-search-results-light-1200x760@1.png
+!/docs/screenshots/m1/desktop-dialog-edit-metadata-dark-860x560@1.png
+

@@ -1,11 +1,22 @@
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "../shared/theme.slint";
-import { Label } from "../shared/components.slint";
+import { Label, ActionButton } from "../shared/components.slint";
+
+import { Desk } from "workspace.slint";
 
 export component About inherits VerticalLayout {
     alignment: start; spacing: Theme.sp-5;
-    Label { text: @tr("关于未完"); font-size: Theme.fs-display; font-weight: Theme.fw-strong; }
-    Label { text: @tr("未完 · Weiwan"); }
+    in-out property <bool> licenses;
+    HorizontalLayout{alignment:start;ActionButton{label:@tr("返回");activated=>{if root.licenses{root.licenses=false;}else{Desk.act("back",0);}}}}
+    Label { text: root.licenses ? @tr("开源许可证") : @tr("关于未完"); font-size: Theme.fs-display; font-weight: Theme.fw-strong; }
+    if !root.licenses:Label { text: @tr("未完 · Weiwan 0.2.0"); }
     Label { text: @tr("源代码采用 MIT 许可证。"); color: Theme.muted; }
-    AboutSlint { width: 280px; height: 120px; }
+    if !root.licenses:HorizontalLayout{alignment:start;spacing:Theme.sp-3;
+        ActionButton{label:@tr("开源许可证");activated=>{Desk.act("licenses",0);root.licenses=true;}}
+        ActionButton{label:@tr("项目主页");activated=>{Desk.act("homepage",0);}}
+    }
+    if !root.licenses:AboutSlint {width:280px;height:120px;}
+    if root.licenses:ScrollView{horizontal-scrollbar-policy:always-off;
+        Label{width:parent.visible-width;text:Desk.notices;wrap:word-wrap;color:Theme.muted;font-size:Theme.fs-secondary;}
+    }
 }

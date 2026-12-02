@@ -54,7 +54,26 @@ export component ActionButton inherits Rectangle {
     }
 }
 
+export component IconControl inherits Rectangle {
+    in property <image> icon; in property <string> label; in property <bool> enabled: true; in property <bool> primary; in property <bool> active;
+    callback activated;
+    accessible-role: button; accessible-label: label; accessible-enabled: enabled;
+    accessible-action-default => { if (enabled) { activated(); } }
+    width: primary ? 40px : Theme.nav-height; height: self.width; border-radius: self.width / 2;
+    background: primary && enabled ? (hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
+                (active ? Theme.selected : enabled && hit.has-hover ? Theme.hover : transparent);
+    Image {
+        width: Theme.icon-size; height: self.width; source: root.icon;
+        colorize: !root.enabled ? Theme.muted.transparentize(60%) : root.primary ? Theme.on-accent : root.active ? Theme.accent-text : Theme.ink;
+    }
+    forward-focus: keyboard;
+    keyboard := FocusScope { enabled: root.enabled; key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.activated(); return accept; } return reject; } }
+    if keyboard.has-focus && Theme.keyboard-focus-visible: FocusRing { target-width: root.width; target-height: root.height; corner: self.height / 2; }
+    hit := TouchArea { enabled: root.enabled; pointer-event(e) => { if (e.kind == PointerEventKind.down) { Theme.keyboard-focus-visible = false; } } clicked => { root.activated(); } }
+}
+
 export component SearchField inherits Rectangle {
+    out property <bool> editing: editor.has-focus;
     in-out property <string> query <=> editor.text;
     callback edited(string);
     forward-focus: editor;
@@ -67,7 +86,7 @@ export component SearchField inherits Rectangle {
         Image { width: Theme.sp-4; source: @image-url("icons/search.svg"); colorize: Theme.muted; }
         Rectangle {
             horizontal-stretch: 1;
-            if root.query == "": Label { x: 0px; width: parent.width; text: @tr("搜索"); color: Theme.muted; }
+            if root.query == "": Label { accessible-role:none;x: 0px; width: parent.width; text: @tr("搜索"); color: Theme.muted; }
             editor := TextInput {
                 font-size: Theme.fs-body; color: Theme.ink; single-line: true; vertical-alignment: center;
                 accessible-label: @tr("搜索"); edited => { root.edited(self.text); }

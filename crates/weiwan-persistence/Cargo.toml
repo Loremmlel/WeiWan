@@ -1,0 +1,19 @@
+[package]
+name = "weiwan-persistence"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+tempfile = "3"
+uuid = { version = "1", features = ["serde", "v4"] }
+weiwan-library = { path = "../weiwan-library" }
+
+[target.'cfg(windows)'.dependencies]
+weiwan-playback = { path = "../weiwan-playback" }

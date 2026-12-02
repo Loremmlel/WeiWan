@@ -7,4 +7,4 @@ mod endpoint;
 #[cfg(windows)]
 mod player;
 #[cfg(windows)]
-pub use player::{PlaybackState, Player, Status};
+pub use player::{PlaybackErrorKind, PlaybackState, Player, Status};

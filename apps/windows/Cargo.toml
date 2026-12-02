@@ -1,7 +1,7 @@
 [package]
 name = "weiwan-windows-app"
-version = "0.1.0"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
 license = "MIT"
 
 [[bin]]
@@ -10,13 +10,34 @@ path = "src/main.rs"
 
 [dependencies]
 futures-channel = "0.3"
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
+futures-util = "0.3"
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "raw-window-handle-06", "unstable-winit-030"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 weiwan-library = { path = "../../crates/weiwan-library" }
 weiwan-playback = { path = "../../crates/weiwan-playback" }
+weiwan-domain = { path = "../../crates/weiwan-domain" }
+weiwan-persistence = { path = "../../crates/weiwan-persistence" }
+anyhow = "1"
+arboard = { version = "3", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+rand = "0.9"
+notify = "8"
+sha2 = "0.10"
+rusqlite = { version = "0.37", features = ["bundled"] }
+tempfile = "3"
+rfd = "0.16"
+raw-window-handle = "0.6"
+tray-icon = "0.25"
+souvlaki = { version = "0.9", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_StationsAndDesktops", "Win32_System_ProcessStatus", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_Graphics_Gdi"] }
 
 [build-dependencies]
+winresource = "0.1"
 slint-build = "=1.19.1"
 
 [dev-dependencies]
+windows = { version = "0.61", features = ["Media_Control", "Media", "Win32_System_WinRT", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant"] }
 i-slint-backend-testing = { version = "=1.19.1", default-features = false, features = ["renderer-software"] }

@@ -1,7 +1,8 @@
 import { Palette } from "std-widgets.slint";
 
 export global Theme {
-    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    in-out property <int> mode: 0;
+    in-out property <bool> dark: mode==2 || (mode==0 && Palette.color-scheme == ColorScheme.dark);
     in-out property <bool> mobile: false;
     in-out property <bool> keyboard-focus-visible: false;
     // Slint also suppresses animations when the OS requests reduced motion.

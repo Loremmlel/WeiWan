@@ -1,8 +1,10 @@
 # 未完 · Weiwan
 
-Windows 和 Android 的本地音乐播放器。当前交付为 v1.2 需求中的 M0 技术验证。阶段状态与设备实测记录见 [开发进度](docs/progress.md)。
+未完是 Windows 和 Android 的本地音乐播放器。Windows 当前版本为 0.2.0，对应 v1.2 需求的 M1。Android 当前为 M0 技术验证版。[开发进度](docs/progress.md)
 
 ## Windows
+
+便携版位于 `target/Weiwan-M1-windows-x64.zip`。解压到可写文件夹，双击 `Weiwan.exe`。`weiwan.portable` 让应用把数据库、歌词修正和缓存保存在同目录的 `data/`。常规模式使用 `%LOCALAPPDATA%\Weiwan\`。
 
 使用 Windows x64、Rust MSVC 工具链（本次验证版本 1.100.1）和 Visual Studio C++ 构建工具。在仓库根目录使用 PowerShell 7 构建并运行。
 
@@ -11,7 +13,12 @@ cargo build --locked --release -p weiwan-windows-app
 ./target/release/Weiwan.exe
 ```
 
-启动后自动读取 `E:\音乐`，按标签或文件名显示歌曲。可搜索歌名、歌手或专辑，双击歌曲或点“播放全部”。底部播放栏支持暂停、恢复、切歌、进度和音量。播放器源码只读打开音乐文件。
+首次启动会读取 `E:\音乐`。在设置里可以添加、排除、移除音乐文件夹，暂停或取消扫描。音乐源文件以只读方式打开。
+
+- 双击歌曲会从当前视图建立队列。右键可插播、加入歌单、收藏、编辑显示信息或重新定位不可用文件。
+- `Ctrl+F` 搜索，`Ctrl+J` 打开队列，`Ctrl+L` 打开歌词。同步歌词支持译文、点行跳转和每首歌独立的时间偏移。
+- 默认关闭窗口后继续在托盘播放。双击托盘图标可恢复，托盘菜单可退出。重启会恢复队列和暂停位置。
+- 设置支持 JSON 备份预览、合并或替换。歌单支持 M3U8 交换。制作带许可清单的便携包请运行 `./tools/package-windows.ps1`。
 
 以下命令运行工作区测试、检查 UI，并单独生成截图。
 
@@ -27,7 +34,7 @@ cargo build --locked --release -p weiwan-ui-gallery
 
 ### Git 中的验收材料
 
-保留源代码、Cargo 锁文件、Gradle Wrapper、测试夹具、阶段报告、三张 Gallery 示例和 Android 模拟器实测截图。其余 Gallery 图片用上面的 `--all` 命令生成；要还原 M0 截图目录，可将 `--out` 指向 `./docs/screenshots/m0`。EXE、APK、构建缓存和本地签名材料由根目录的 `.gitignore` 排除。
+Git 保留阶段报告、测试夹具、各阶段代表截图和 Android 模拟器实测图。M1 全矩阵可用上述 `--all` 命令生成，输出到 `docs/screenshots/m1` 可还原阶段截图目录。EXE、ZIP、APK、构建缓存和本地签名材料由根目录的 `.gitignore` 排除。
 
 ## Android
 
