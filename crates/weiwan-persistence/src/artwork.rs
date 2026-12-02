@@ -1,3 +1,4 @@
+//! On-demand album artwork shared by the desktop and mobile views.
 use image::codecs::jpeg::JpegEncoder;
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
@@ -112,7 +113,7 @@ impl CacheFiles {
             cover_stamp: cover.and_then(stamp),
             preferred,
         };
-        let thumbnail = |hash: &str| self.dir.join(format!("{hash}-{side}.jpg"));
+        let thumbnail = |hash: &str| self.dir.join(format!("{hash}-{side}-v2.jpg"));
         let revision = serde_json::to_string(&source).ok()?;
         let key = weiwan_library::paths::key(path);
         let cached = self.sources.lock().unwrap().as_ref().and_then(|db| {
@@ -144,10 +145,23 @@ impl CacheFiles {
         if touch(&file) {
             return Some(file);
         }
-        let thumb = image::load_from_memory(&b)
-            .ok()?
-            .thumbnail(side, side)
-            .into_rgb8();
+        let resized = image::load_from_memory(&b).ok()?.thumbnail(side, side);
+        let thumb = if resized.color().has_alpha() {
+            let mut background = image::RgbImage::from_pixel(
+                resized.width(),
+                resized.height(),
+                image::Rgb([255; 3]),
+            );
+            for (pixel, source) in background.pixels_mut().zip(resized.into_rgba8().pixels()) {
+                let alpha = u32::from(source[3]);
+                for (channel, value) in pixel.0.iter_mut().zip(source.0) {
+                    *channel = ((u32::from(value) * alpha + 255 * (255 - alpha) + 127) / 255) as u8;
+                }
+            }
+            background
+        } else {
+            resized.into_rgb8()
+        };
         fs::create_dir_all(&self.dir).ok()?;
         let mut tmp = tempfile::NamedTempFile::new_in(&self.dir).ok()?;
         JpegEncoder::new_with_quality(tmp.as_file_mut(), 85)
@@ -235,6 +249,7 @@ mod tests {
         image::RgbaImage::new(4, 4).save(&cover).unwrap();
         let next = cache.picture(&audio, Some(&cover), true, 96).unwrap();
         assert_ne!(next, jpg);
-        assert!(image::open(next).is_ok());
+        let transparent = image::open(next).unwrap().into_rgb8();
+        assert_eq!(transparent.get_pixel(0, 0).0, [255; 3]);
     }
 }

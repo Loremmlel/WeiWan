@@ -33,3 +33,10 @@ Thumbs.db
 !/docs/screenshots/m1/desktop-search-results-light-1200x760@1.png
 !/docs/screenshots/m1/desktop-dialog-edit-metadata-dark-860x560@1.png
 
+# M2 手机 Gallery 可重建，保留实测截图与代表页面。
+/docs/screenshots/m2/desktop-*.png
+/docs/screenshots/m2/mobile-*.png
+!/docs/screenshots/m2/mobile-library-albums-light-412x915@2.png
+!/docs/screenshots/m2/mobile-full-player-lyrics-dark-360x780@2.png
+!/docs/screenshots/m2/mobile-action-sheet-light-412x915@2.png
+

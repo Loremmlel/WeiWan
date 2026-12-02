@@ -12,7 +12,7 @@ use weiwan_library::TrackFile;
 use weiwan_library::tags::{FileStatus, album_key, norm};
 
 slint::include_modules!();
-pub mod artwork;
+pub use weiwan_persistence::artwork;
 
 pub fn clock(seconds: u64) -> String {
     if seconds >= 3600 {

@@ -1132,19 +1132,7 @@ impl App {
                 let list = list.context("no playlist")?;
                 let rows = self.rows.borrow();
                 let indexes = self.index.borrow();
-                let mut text = String::from("#EXTM3U\r\n");
-                for id in list.tracks {
-                    if let Some(&i) = indexes.get(&id) {
-                        let f = &rows[i].file;
-                        let p = weiwan_library::paths::strip_prefix(
-                            &f.path,
-                            path.parent().unwrap_or(Path::new("")),
-                        )
-                        .unwrap_or(&f.path);
-                        text.push_str(&p.to_string_lossy());
-                        text.push_str("\r\n");
-                    }
-                }
+                let text = weiwan_persistence::m3u::export(&list, &rows, &indexes, path.parent());
                 atomic_write(path, "m3u8", text.as_bytes())?;
             }
             "import-m3u" => {
@@ -1158,61 +1146,17 @@ impl App {
                             &db_path,
                             Path::new(crate::app::DEFAULT_ROOT),
                         )?;
-                        let existing = db
-                            .records()?
-                            .into_iter()
-                            .map(|r| {
-                                (
-                                    weiwan_library::paths::key(&r.file.path),
-                                    (
-                                        r.id,
-                                        r.art_revision.0 < 0
-                                            || (r.enabled
-                                                && r.file.tags.status == tags::FileStatus::Missing),
-                                    ),
-                                )
-                            })
-                            .collect::<std::collections::HashMap<_, _>>();
                         let source = weiwan_library::lyrics::decode(&std::fs::read(&path)?);
-                        let mut tracks = vec![];
-                        let mut seen = HashSet::new();
-                        for line in source
-                            .trim_start_matches('\u{feff}')
-                            .lines()
-                            .map(str::trim)
-                            .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.contains("://"))
-                        {
-                            let file = std::path::absolute(
-                                path.parent().context("no parent directory")?.join(line),
-                            )?;
-                            let (id, needs_probe) =
-                                match existing.get(&weiwan_library::paths::key(&file)) {
-                                    Some(&track) => track,
-                                    None => (db.hint(&file)?, true),
-                                };
-                            if !seen.insert(id) {
-                                continue;
-                            }
-                            // A failed file read leaves the missing track in its playlist position.
-                            if needs_probe
-                                && let Err(error) = db.relocate(id, &file)
-                                && !error.is::<std::io::Error>()
-                            {
-                                return Err(error);
-                            }
-                            tracks.push(id);
-                        }
-                        let list = Playlist {
-                            id: Uuid::new_v4(),
-                            name: path
-                                .file_stem()
+                        weiwan_persistence::m3u::import(
+                            &mut db,
+                            &source,
+                            path.parent().context("no parent directory")?,
+                            path.file_stem()
                                 .unwrap_or_default()
                                 .to_string_lossy()
                                 .into_owned(),
-                            tracks,
-                        };
-                        db.save_playlist(&list)?;
-                        Ok(list)
+                            |_| true,
+                        )
                     },
                     move |a, list| {
                         if *a.location.borrow() == origin && a.ui.unwrap().get_query() == query {

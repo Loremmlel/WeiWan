@@ -5,6 +5,47 @@ use uuid::Uuid;
 use weiwan_library::{lyrics::Lyrics, tags::FileStatus};
 use weiwan_persistence::{Fields, Playlist, Store, backup::Backup};
 
+#[test]
+fn explicit_roots_and_relative_playlist_links_survive_permission_loss() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("音乐");
+    let lists = dir.path().join("Download");
+    fs::create_dir(&root)?;
+    fs::create_dir(&lists)?;
+    fs::write(root.join("夜.wav"), wave("夜", "山"))?;
+    let mut store = Store::open_unconfigured(&dir.path().join("library.sqlite3"))?;
+    assert!(store.roots()?.is_empty());
+    store.root(&root, true)?;
+    store.scan(|| true, |_| {})?;
+    let id = store.records()?[0].id;
+    let list = weiwan_persistence::m3u::import(
+        &mut store,
+        "#EXTM3U\n../音乐/夜.wav\n../音乐/夜.wav\n../音乐/缺失.wav\n../../outside.wav",
+        &lists,
+        "夜航".into(),
+        |p| p.starts_with(dir.path()),
+    )?;
+    assert_eq!(list.tracks.len(), 2);
+    assert_eq!(list.tracks[0], id);
+    store.favorites(&[id], true)?;
+    store.mark_storage_unavailable()?;
+    assert!(!store.roots()?[0].available);
+    assert!(
+        store
+            .records()?
+            .iter()
+            .all(|r| r.file.tags.status == FileStatus::Missing)
+    );
+    store.scan(|| true, |_| {})?;
+    assert!(store.roots()?[0].available);
+    let rows = store.records()?;
+    let restored = rows.iter().find(|r| r.id == id).unwrap();
+    assert_eq!(restored.file.tags.status, FileStatus::Available);
+    assert!(restored.favorite.is_some());
+    assert_eq!(store.playlists()?[0].tracks, list.tracks);
+    Ok(())
+}
+
 fn wave(album: &str, artist: &str) -> Vec<u8> {
     fn chunk(bytes: &mut Vec<u8>, key: &[u8; 4], data: &[u8]) {
         bytes.extend(key);

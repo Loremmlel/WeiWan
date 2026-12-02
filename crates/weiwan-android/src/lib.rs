@@ -1,203 +1,109 @@
 #![cfg(target_os = "android")]
-
+mod actions;
 mod logic;
-
-use std::cell::RefCell;
-use std::io::Read;
-use std::path::Path;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
-
-use jni::objects::{JObject, JString, JValue};
-use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
-use jni::{JNIEnv, JavaVM};
-use logic::{first_lyric_line, mirror_range};
-use serde::Serialize;
-use slint::android::{AndroidApp, android_activity::AndroidAppWaker};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-
+mod runtime;
+mod view;
+use jni::{
+    JNIEnv, JavaVM,
+    objects::{JObject, JString, JValue},
+    sys::{jboolean, jfloat, jint, jlong, jstring},
+};
+use runtime::{available, state};
+use slint::{ComponentHandle, android::AndroidApp};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 slint::include_modules!();
 
-#[derive(Serialize)]
-struct Song {
-    path: String,
-    title: String,
-    artist: String,
-    lrc: Option<String>,
-    cover: Option<String>,
-}
-
-#[derive(Default)]
-struct Core {
-    library: Arc<Vec<Song>>,
-    queue: Arc<Vec<Song>>,
-    queue_len: usize,
-    queue_version: u32,
-    library_version: u64,
-    current: Option<usize>,
-    lyric_line: String,
-    playing: bool,
-    playback_error: bool,
-    scan_error: bool,
-    scanning: bool,
-    scanned: bool,
-    permitted: bool,
-    dark: bool,
-    font_scale: f32,
-    back: bool,
-    dirty: bool,
-    visible: bool,
-    waker: Option<Arc<AndroidAppWaker>>,
-}
-
-impl Core {
-    fn changed(&mut self) {
-        self.dirty = true;
-        if self.visible
-            && let Some(waker) = &self.waker
-        {
-            waker.wake();
-        }
+static PLATFORM: std::sync::OnceLock<(JavaVM, jni::objects::GlobalRef)> =
+    std::sync::OnceLock::new();
+fn probe_codec(file: &mut weiwan_library::TrackFile) {
+    use weiwan_library::tags::FileStatus;
+    if file.tags.status != FileStatus::Available {
+        return;
+    }
+    let Some((vm, bridge)) = PLATFORM.get() else {
+        return;
+    };
+    let result = (|| -> jni::errors::Result<String> {
+        let mut env = vm.attach_current_thread()?;
+        env.with_local_frame(8, |env| {
+            let path = env.new_string(file.path.to_string_lossy())?;
+            let codec = env.new_string(&file.tags.codec)?;
+            let value = env
+                .call_method(
+                    bridge,
+                    "decoder",
+                    "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+                    &[JValue::Object(&path), JValue::Object(&codec)],
+                )?
+                .l()?;
+            Ok(String::from(env.get_string(&JString::from(value))?))
+        })
+    })();
+    match result {
+        Ok(name) if name.is_empty() => file.tags.status = FileStatus::Unsupported,
+        Ok(name) => file.tags.codec = name,
+        Err(_) => file.tags.status = FileStatus::Error,
     }
 }
 
-fn core() -> &'static Mutex<Core> {
-    static CORE: OnceLock<Mutex<Core>> = OnceLock::new();
-    CORE.get_or_init(Mutex::default)
+fn string(env: &mut JNIEnv, s: &JString) -> String {
+    env.get_string(s).map(String::from).unwrap_or_default()
 }
-
+fn output(env: &JNIEnv, s: Option<String>) -> jstring {
+    s.and_then(|s| env.new_string(s).ok())
+        .map(JString::into_raw)
+        .unwrap_or_default()
+}
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_visible(
-    _: JNIEnv,
-    _: JObject,
-    visible: jboolean,
-) {
-    let mut state = core().lock().unwrap();
-    state.visible = visible != 0;
-    state.changed();
+pub extern "system" fn Java_app_weiwan_player_Native_initialize(
+    mut env: JNIEnv,
+    bridge: JObject,
+    dir: JString,
+    storage: JString,
+) -> jstring {
+    if let (Ok(vm), Ok(reference)) = (env.get_java_vm(), env.new_global_ref(bridge)) {
+        let _ = PLATFORM.set((vm, reference));
+    }
+    let result = runtime::initialize(
+        string(&mut env, &dir).into(),
+        string(&mut env, &storage).into(),
+    );
+    output(&env, result.err().map(|e| e.to_string()))
 }
-
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_weiwan_player_Native_state(
     _: JNIEnv,
     _: JObject,
-    permitted: jboolean,
-    dark: jboolean,
+    p: jboolean,
+    d: jboolean,
     scale: jfloat,
-) -> jboolean {
-    let mut state = core().lock().unwrap();
-    state.permitted = permitted != 0;
-    state.dark = dark != 0;
-    state.font_scale = scale;
-    if !state.permitted {
-        state.scanned = false;
-        state.library = Arc::default();
-        state.library_version += 1;
-    }
-    state.changed();
-    (!state.scanned && !state.scanning && state.permitted).into()
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_scan(
-    mut env: JNIEnv,
-    _: JObject,
-    storage: JString,
+    motion: jboolean,
 ) {
-    let storage: String = match env.get_string(&storage) {
-        Ok(s) => s.into(),
-        Err(_) => return,
-    };
-    {
-        let mut state = core().lock().unwrap();
-        if state.scanning || !state.permitted {
-            return;
-        }
-        state.scanning = true;
-        state.changed();
+    if available() {
+        runtime::permission(p != 0, d != 0, scale, motion != 0);
     }
-    let mut songs = Vec::new();
-    let mut error = false;
-    for name in ["Music", "音乐"] {
-        let dir = Path::new(&storage).join(name);
-        if !dir.exists() {
-            continue;
-        }
-        match weiwan_library::scan(&dir) {
-            Ok(files) => songs.extend(files.into_iter().map(|file| Song {
-                path: file.path.to_string_lossy().into_owned(),
-                title: file.title,
-                artist: file.artist,
-                lrc: file.lrc.map(|p| p.to_string_lossy().into_owned()),
-                cover: file.cover.map(|p| p.to_string_lossy().into_owned()),
-            })),
-            Err(_) => error = true,
-        }
-    }
-    let mut state = core().lock().unwrap();
-    state.scanning = false;
-    if state.permitted {
-        state.library = Arc::new(songs);
-        state.library_version += 1;
-        state.scan_error = error;
-        state.scanned = true;
-    }
-    state.changed();
 }
-
-// A service-local JNI call transfers the mirror without sending file paths over Binder.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_mirror(
-    env: JNIEnv,
-    _: JObject,
-    stress_size: jint,
-    center: jint,
-    full: jboolean,
-    library_version: jlong,
-) -> jstring {
-    let (songs, version) = {
-        let state = core().lock().unwrap();
-        if !state.permitted
-            || library_version != state.library_version as i64
-            || center < 0
-            || center as usize >= state.library.len()
+pub extern "system" fn Java_app_weiwan_player_Native_visible(_: JNIEnv, _: JObject, v: jboolean) {
+    if available() {
+        let mut rt = state();
+        rt.visible = v != 0;
+        rt.changed();
+        if !rt.visible
+            && let Some(w) = &rt.waker
         {
-            return std::ptr::null_mut();
+            w.wake();
         }
-        (state.library.clone(), state.queue_version.wrapping_add(1))
-    };
-    let total = if stress_size == 10000 {
-        10000
-    } else {
-        songs.len()
-    };
-    encode_window(env, &songs, version as i64, total, center, full != 0)
-}
-
-// Publish only after the service has accepted this selection on the player thread.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_activate(
-    _: JNIEnv,
-    _: JObject,
-    library_version: jlong,
-    version: jlong,
-    total: jint,
-) -> jboolean {
-    let mut state = core().lock().unwrap();
-    if !state.permitted
-        || library_version != state.library_version as i64
-        || version != state.queue_version.wrapping_add(1) as i64
-    {
-        return 0;
     }
-    state.queue = state.library.clone();
-    state.queue_len = total as usize;
-    state.queue_version = version as u32;
-    state.current = None;
-    state.lyric_line.clear();
-    1
 }
-
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_weiwan_player_Native_back(_: JNIEnv, _: JObject) {
+    if available() {
+        let mut rt = state();
+        rt.back = true;
+        rt.changed();
+    }
+}
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_weiwan_player_Native_window(
     env: JNIEnv,
@@ -205,157 +111,162 @@ pub extern "system" fn Java_app_weiwan_player_Native_window(
     version: jlong,
     center: jint,
 ) -> jstring {
-    let (songs, total) = {
-        let state = core().lock().unwrap();
-        if state.queue_version as i64 != version {
-            return std::ptr::null_mut();
-        }
-        (state.queue.clone(), state.queue_len)
-    };
-    encode_window(env, &songs, version, total, center, false)
+    output(
+        &env,
+        runtime::mirror(version, center).and_then(|w| serde_json::to_string(&w).ok()),
+    )
 }
-
-fn encode_window(
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_weiwan_player_Native_artwork(
     env: JNIEnv,
-    songs: &[Song],
-    version: i64,
-    total: usize,
-    center: i32,
-    full: bool,
+    _: JObject,
+    version: jlong,
+    index: jint,
 ) -> jstring {
-    let range = mirror_range(total, center.max(0) as usize, full);
-    #[derive(Serialize)]
-    struct Mirror<'a> {
-        version: i64,
-        total: usize,
-        start: usize,
-        songs: Vec<&'a Song>,
-    }
-    let json = serde_json::to_string(&Mirror {
-        version,
-        total,
-        start: range.start,
-        songs: range.map(|index| &songs[index % songs.len()]).collect(),
-    })
-    .unwrap();
-    env.new_string(json)
-        .map(JString::into_raw)
-        .unwrap_or_default()
+    let art = (|| {
+        let rt = state();
+        if rt.version as i64 != version || !rt.permitted {
+            return None;
+        }
+        let file = &rt
+            .catalog
+            .record(rt.snapshot.queue.items().get(index as usize)?.track)?
+            .file;
+        let (path, cover, preferred, cache) = (
+            file.path.clone(),
+            file.cover.clone(),
+            file.tags.cover_override,
+            rt.cache_handle(),
+        );
+        drop(rt);
+        cache
+            .picture(&path, cover.as_deref(), preferred, 320)
+            .or_else(|| cache.placeholder())
+    })();
+    output(&env, art.map(|p| p.to_string_lossy().into_owned()))
 }
-
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_weiwan_player_Native_playback(
     _: JNIEnv,
     _: JObject,
-    version: jlong,
-    index: jint,
-    playing: jboolean,
-    error: jboolean,
+    v: jlong,
+    i: jint,
+    ms: jlong,
+    d: jlong,
+    p: jboolean,
+    b: jboolean,
+    e: jboolean,
+    previous: jboolean,
+    discontinuity: jboolean,
 ) {
-    let mut state = core().lock().unwrap();
-    if state.queue_version as i64 != version {
-        return;
+    if available() {
+        state().playback(runtime::PlaybackSample {
+            version: v as u64,
+            index: i as usize,
+            ms: ms.max(0) as u64,
+            duration: d.max(0) as u64,
+            playing: p != 0,
+            buffering: b != 0,
+            ended: e != 0,
+            finished_previous: previous != 0,
+            discontinuity: discontinuity != 0,
+        });
     }
-    let current = usize::try_from(index).ok().filter(|&i| i < state.queue_len);
-    if current != state.current {
-        state.lyric_line.clear();
-    }
-    state.current = current;
-    state.playing = playing != 0;
-    state.playback_error = error != 0;
-    state.changed();
 }
-
-// Executed on the service worker, including transitions with no Activity attached.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_loadSidecars(
+pub extern "system" fn Java_app_weiwan_player_Native_step(
     _: JNIEnv,
     _: JObject,
-    version: jlong,
-    index: jint,
-    probe: jboolean,
-) {
-    let songs = {
-        let state = core().lock().unwrap();
-        if version != state.queue_version as i64 || index < 0 || index as usize >= state.queue_len {
-            return;
-        }
-        state.queue.clone()
+    v: jlong,
+    d: jint,
+    auto: jboolean,
+    ms: jlong,
+) -> jint {
+    let mut rt = state();
+    if rt.version != v as u64 || !rt.permitted {
+        return -1;
+    }
+    let before = rt.snapshot.queue.cursor();
+    let moved = if d < 0 {
+        rt.snapshot.queue.previous(ms.max(0) as u64)
+    } else {
+        rt.snapshot.queue.advance(auto != 0)
     };
-    let song = &songs[index as usize % songs.len()];
-    let mut text = Vec::new();
-    let lrc_read = song.lrc.as_ref().and_then(|path| {
-        std::fs::File::open(path)
-            .ok()?
-            .take(8192)
-            .read_to_end(&mut text)
-            .ok()
-    });
-    if probe != 0 {
-        let cover_read = song.cover.as_ref().and_then(|path| {
-            let mut magic = [0_u8; 8];
-            std::fs::File::open(path)
-                .ok()?
-                .read_exact(&mut magic)
-                .ok()?;
-            Some(magic.starts_with(&[0xff, 0xd8]) || magic.starts_with(b"\x89PNG"))
-        });
-        eprintln!("WeiwanM0 sidecar lrcBytes={lrc_read:?} coverSignature={cover_read:?}");
+    if !moved {
+        return -1;
     }
-    let lyric = String::from_utf8_lossy(&text);
-    let line = first_lyric_line(&lyric);
-    let mut state = core().lock().unwrap();
-    if version == state.queue_version as i64 && state.current == Some(index as usize) {
-        state.lyric_line = line.to_owned();
-        state.changed();
+    let index = rt.snapshot.queue.cursor();
+    if before != index {
+        rt.reset_history();
+        rt.duration = 0;
     }
+    rt.snapshot.ms = 0;
+    rt.position_at = std::time::Instant::now();
+    rt.persist();
+    rt.changed();
+    index as jint
 }
-
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_weiwan_player_Native_back(_: JNIEnv, _: JObject) {
-    let mut state = core().lock().unwrap();
-    state.back = true;
-    state.changed();
+pub extern "system" fn Java_app_weiwan_player_Native_problem(
+    mut env: JNIEnv,
+    _: JObject,
+    v: jlong,
+    i: jint,
+    msg: JString,
+) {
+    let mut rt = state();
+    if rt.version as i64 != v {
+        return;
+    }
+    let title = rt
+        .snapshot
+        .queue
+        .items()
+        .get(i as usize)
+        .and_then(|q| rt.catalog.record(q.track))
+        .map(|r| r.file.title.clone())
+        .unwrap_or_default();
+    rt.message(format!("{} · {}", title, string(&mut env, &msg)));
 }
-
-fn dispatch(app: &AndroidApp, name: &str, index: i32, version: u64) -> jni::errors::Result<()> {
-    // AndroidApp owns the VM and the Activity reference for this native entry point.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_weiwan_player_Native_save(_: JNIEnv, _: JObject) {
+    if available() {
+        state().persist();
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_weiwan_player_Native_note(
+    mut env: JNIEnv,
+    _: JObject,
+    msg: JString,
+) {
+    state().message(string(&mut env, &msg));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_weiwan_player_Native_document(
+    mut env: JNIEnv,
+    _: JObject,
+    action: JString,
+    local: JString,
+) {
+    let mut rt = state();
+    rt.document = Some((string(&mut env, &action), string(&mut env, &local).into()));
+    rt.changed();
+}
+fn dispatch(app: &AndroidApp, name: &str, value: i64) -> jni::errors::Result<()> {
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
     let mut env = vm.attach_current_thread()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
     env.with_local_frame(8, |env| {
-        let command = env.new_string(name)?;
+        let name = env.new_string(name)?;
         env.call_method(
             &activity,
             "command",
-            "(Ljava/lang/String;IJ)V",
-            &[
-                JValue::Object(&command),
-                JValue::Int(index),
-                JValue::Long(version as i64),
-            ],
+            "(Ljava/lang/String;J)V",
+            &[JValue::Object(&name), JValue::Long(value)],
         )?;
         Ok(())
     })
-}
-
-fn filter(ui: &MobileProbe, indices: &RefCell<(u64, Vec<usize>)>, songs: &[Song], version: u64) {
-    let query = ui.get_query().trim().to_lowercase();
-    let matching: Vec<_> = songs
-        .iter()
-        .enumerate()
-        .filter(|(_, song)| {
-            query.is_empty()
-                || song.title.to_lowercase().contains(&query)
-                || song.artist.to_lowercase().contains(&query)
-        })
-        .collect();
-    indices.replace((version, matching.iter().map(|(n, _)| *n).collect()));
-    let titles = matching
-        .iter()
-        .map(|(_, s)| SharedString::from(s.title.as_str()))
-        .collect::<Vec<_>>();
-    ui.set_titles(ModelRc::new(VecModel::from(titles)));
 }
 
 fn configure_system_cjk_fallbacks() {
@@ -385,97 +296,66 @@ fn configure_system_cjk_fallbacks() {
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    let ui_ref = Rc::new(RefCell::new(None::<slint::Weak<MobileProbe>>));
-    let indices = Rc::new(RefCell::new((u64::MAX, Vec::new())));
+    if !available() {
+        return;
+    }
+    let controller: Rc<RefCell<Option<Rc<view::View>>>> = Rc::default();
+    let current = controller.clone();
     let waker = Arc::new(app.create_waker());
-    let refresh = {
-        let ui_ref = ui_ref.clone();
-        let indices = indices.clone();
-        let waker = waker.clone();
-        move || {
-            let Some(ui) = ui_ref.borrow().as_ref().and_then(slint::Weak::upgrade) else {
-                return;
-            };
-            let mut state = core().lock().unwrap();
-            if !state.visible
-                || !state
-                    .waker
-                    .as_ref()
-                    .is_some_and(|active| Arc::ptr_eq(active, &waker))
-                || !std::mem::take(&mut state.dirty)
-            {
-                return;
-            }
-            let back = std::mem::take(&mut state.back);
-            let library = (indices.borrow().0 != state.library_version)
-                .then(|| (state.library.clone(), state.library_version));
-            ui.set_permitted(state.permitted);
-            ui.set_scanning(state.scanning);
-            ui.set_scan_error(state.scan_error);
-            ui.set_playback_error(state.playback_error);
-            ui.set_playing(state.playing);
-            let song = state
-                .current
-                .and_then(|i| state.queue.get(i % state.queue.len().max(1)));
-            ui.set_current_title(song.map(|s| s.title.as_str()).unwrap_or("").into());
-            ui.set_lyric_line(state.lyric_line.as_str().into());
-            ui.global::<Theme>()
-                .set_font_scale(state.font_scale.max(0.5));
-            ui.global::<Theme>().set_dark(state.dark);
-            drop(state);
-            if let Some((songs, version)) = library {
-                filter(&ui, &indices, &songs, version);
-            }
-            if back {
-                ui.invoke_handle_back();
-            }
+    let event_waker = waker.clone();
+    if slint::android::init_with_event_listener(app.clone(), move |_| {
+        let v = current.borrow().clone();
+        let Some(v) = v else { return };
+        let mut rt = state();
+        if !rt
+            .waker
+            .as_ref()
+            .is_some_and(|w| Arc::ptr_eq(w, &event_waker))
+        {
+            return;
         }
-    };
-    if slint::android::init_with_event_listener(app.clone(), move |_| refresh()).is_err() {
+        if !rt.visible {
+            drop(rt);
+            v.stop_lyrics();
+            return;
+        }
+        if !std::mem::take(&mut rt.dirty) {
+            return;
+        }
+        let back = std::mem::take(&mut rt.back);
+        let doc = rt.document.take();
+        let event = rt.ui_event.take();
+        drop(rt);
+        if back {
+            v.action("back", 0);
+        }
+        if let Some((kind, path)) = doc {
+            v.document(&kind, &path);
+        }
+        if let Some(event) = event {
+            v.action(&event, 0);
+        }
+        v.refresh();
+    })
+    .is_err()
+    {
         return;
     }
     configure_system_cjk_fallbacks();
-    let Ok(ui) = MobileProbe::new() else { return };
+    let Ok(ui) = MobileWindow::new() else { return };
     ui.global::<Theme>().set_mobile(true);
-    ui_ref.replace(Some(ui.as_weak()));
-    let weak = ui.as_weak();
-    let search_indices = indices.clone();
-    ui.on_search(move |_| {
-        if let Some(ui) = weak.upgrade() {
-            let (songs, version) = {
-                let state = core().lock().unwrap();
-                (state.library.clone(), state.library_version)
-            };
-            filter(&ui, &search_indices, &songs, version);
-        }
-    });
-    let activity = app.clone();
-    ui.on_command(move |name, row| {
-        let view = indices.borrow();
-        let index = if name == "select" {
-            let Some(index) = view.1.get(row as usize).copied() else {
-                return;
-            };
-            index as i32
-        } else {
-            row
-        };
-        if let Err(error) = dispatch(&activity, name.as_str(), index, view.0) {
-            eprintln!("Android command: {error}");
-        }
-    });
+    let view = view::View::bind(&ui, app);
+    controller.replace(Some(view.clone()));
     {
-        let mut state = core().lock().unwrap();
-        state.waker = Some(waker.clone());
-        state.changed();
+        let mut rt = state();
+        rt.waker = Some(waker.clone());
+        rt.changed();
     }
+    view.refresh();
     let _ = ui.run();
-    let mut state = core().lock().unwrap();
-    if state
-        .waker
-        .as_ref()
-        .is_some_and(|active| Arc::ptr_eq(active, &waker))
-    {
-        state.waker = None;
+    controller.take();
+    let mut rt = state();
+    if rt.waker.as_ref().is_some_and(|w| Arc::ptr_eq(w, &waker)) {
+        rt.waker = None;
     }
 }

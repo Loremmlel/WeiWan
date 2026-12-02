@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Timer, TimerMode};
 use std::{
     cell::Cell,
     env,
@@ -19,6 +19,7 @@ mod interaction_tests;
 mod private_desktop;
 
 mod desktop_fixture;
+mod mobile_fixture;
 const DESKTOP: &[&str] = &[
     "components",
     "songs",
@@ -62,11 +63,29 @@ const DESKTOP: &[&str] = &[
 ];
 const MOBILE: &[&str] = &[
     "components",
+    "first-run",
+    "permission-denied",
+    "folder-picker",
+    "folder-inaccessible",
     "library-songs",
     "library-scanning",
-    "permission-denied",
-    "folder-inaccessible",
-    "first-run",
+    "library-albums",
+    "library-artists",
+    "library-folders",
+    "album-detail",
+    "artist-detail",
+    "search-idle",
+    "search-results",
+    "playlists",
+    "playlist-detail",
+    "full-player",
+    "full-player-lyrics",
+    "full-player-no-lyrics",
+    "queue-sheet",
+    "action-sheet",
+    "dialog-confirm",
+    "snackbar",
+    "settings",
 ];
 
 #[derive(Deserialize)]
@@ -113,7 +132,7 @@ fn fixtures(n: usize) -> Vec<TrackFile> {
         .collect()
 }
 
-fn all(out: &Path) -> Result<(), Box<dyn Error>> {
+fn all(out: &Path, layout_filter: Option<&str>) -> Result<(), Box<dyn Error>> {
     let exe = env::current_exe()?;
     let child = || {
         let mut command = Command::new(&exe);
@@ -138,6 +157,9 @@ fn all(out: &Path) -> Result<(), Box<dyn Error>> {
         ),
         ("mobile", MOBILE, &[("360x780", "2"), ("412x915", "2")][..]),
     ] {
+        if layout_filter.is_some_and(|filter| filter != layout) {
+            continue;
+        }
         for (size, scale) in matrix {
             for theme in ["light", "dark"] {
                 for screen in screens {
@@ -155,6 +177,9 @@ fn all(out: &Path) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+    }
+    if layout_filter == Some("mobile") {
+        return Ok(());
     }
     for state in ["focus", "hover", "pressed", "drag"] {
         let file = out.join(format!("desktop-components-{state}-light-1200x760@1.png"));
@@ -181,7 +206,7 @@ fn render<T: ComponentHandle + 'static>(
         ui.window().set_size(size);
         if env::args().any(|s| s == "--measure-idle") {
             println!("measure_ready_pid={}", std::process::id());
-            Timer::single_shot(Duration::from_secs(180), || {
+            Timer::single_shot(Duration::from_secs(120), || {
                 let _ = slint::quit_event_loop();
             });
         }
@@ -349,7 +374,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let arg = |key: &str| args.windows(2).find(|a| a[0] == key).map(|a| a[1].as_str());
     let flag = |key: &str| args.iter().any(|a| a == key);
     if flag("--all") {
-        return all(Path::new(arg("--out").ok_or("expected --out DIRECTORY")?));
+        return all(
+            Path::new(arg("--out").ok_or("expected --out DIRECTORY")?),
+            arg("--layout"),
+        );
     }
     let interactive = flag("--interactive") || flag("--measure-idle");
     if flag("--benchmark") {
@@ -436,21 +464,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         return render(ui, size, arg("--out"), interactive, scale);
     }
     if layout == "mobile" {
-        let ui = MobileProbe::new()?;
+        let ui = MobileWindow::new()?;
         ui.global::<Theme>().set_font_scale(font_scale);
         ui.global::<Theme>().set_mobile(true);
         ui.global::<Theme>().set_dark(dark);
-        ui.set_permitted(screen != "permission-denied");
-        ui.set_scanning(screen == "library-scanning");
-        ui.set_scan_error(screen == "folder-inaccessible");
-        if screen == "library-songs" {
-            let titles: Vec<_> = fixtures(tracks)
-                .into_iter()
-                .map(|t| t.title.into())
-                .collect();
-            ui.set_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
-            ui.set_current_title("夜に駆ける".into());
-        }
+        ui.global::<Theme>().set_reduce_motion(!interactive);
+        mobile_fixture::show(&ui, screen, tracks);
         return render(ui, size, arg("--out"), interactive, scale);
     }
     let ui = DesktopWindow::new()?;

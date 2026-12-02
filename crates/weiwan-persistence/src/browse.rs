@@ -1,3 +1,4 @@
+use crate::{Playlist, Record, Root};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
@@ -5,7 +6,6 @@ use std::{
 use uuid::Uuid;
 use weiwan_library::paths;
 use weiwan_library::tags::{album_artist, norm, sort_key};
-use weiwan_persistence::{Playlist, Record, Root};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Location {

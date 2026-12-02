@@ -1,0 +1,70 @@
+import groovy.json.JsonSlurper
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+def nativeCrate = file('../../crates/weiwan-android')
+def output = layout.buildDirectory.dir('generated/notices/licenses')
+tasks.register('collectNotices') {
+    def runtimeArtifacts = configurations.named('releaseRuntimeClasspath')
+    inputs.files(nativeCrate.toPath().resolve('Cargo.lock'), file('NOTICES.txt'), file('notices.gradle'), runtimeArtifacts)
+    outputs.dir(output)
+    doLast {
+        def dir = output.get().asFile
+        dir.mkdirs()
+        def index = file('NOTICES.txt').readLines('UTF-8').findAll { !it.contains('assets/licenses') }
+        def texts = [:]
+        def include = { String source ->
+            def body = source.trim().replace('\r\n', '\n')
+            if (!texts.containsKey(body)) {
+                def name = "notice-" + (texts.size() + 1) + ".txt"
+                new File(dir, name).setText(body + '\n', 'UTF-8')
+                texts[body] = name
+            }
+            texts[body]
+        }
+        index << 'Weiwan · ' + include(file('../../LICENSE').getText('UTF-8'))
+        index << 'Lucide · ' + include(file('../../ui/shared/icons/LICENSE').getText('UTF-8'))
+        def metadata = providers.exec {
+            workingDir nativeCrate
+            commandLine 'cargo','metadata','--locked','--format-version','1','--filter-platform','aarch64-linux-android'
+        }.standardOutput.asText.get()
+        def cargo = new JsonSlurper().parseText(metadata)
+        def nodes = cargo.resolve.nodes.collectEntries { [(it.id): it] }
+        def pending = new ArrayDeque([cargo.resolve.root])
+        def used = [] as Set
+        while (!pending.empty) {
+            def id = pending.removeFirst()
+            if (used.add(id)) nodes[id].deps.findAll { dep -> dep.dep_kinds.any { it.kind == null } }.each {pending.add(it.pkg)}
+        }
+        cargo.packages.findAll { it.source && used.contains(it.id) }.sort { it.name }.each { pkg ->
+            def base = new File(pkg.manifest_path).parentFile
+            def leaves = []
+            base.listFiles().findAll { it.name ==~ /(?i)^(licen[sc]e|copying|notice|copyright)([-._ ].*)?$/ }.each {
+                if (it.isDirectory()) it.eachFileRecurse(groovy.io.FileType.FILES) { f -> leaves << f }
+                else leaves << it
+            }
+            if (pkg.license_file) leaves << new File(base, pkg.license_file)
+            def refs = leaves.unique().findAll {it.isFile()}.sort {it.path}.collect {include(it.getText('UTF-8'))}.unique()
+            index << [pkg.name,pkg.version,pkg.license,pkg.repository,refs.join(', ')].findAll {it}.join(' · ')
+        }
+        def isNotice = { String name -> name.startsWith('META-INF/') && name.tokenize('/').last() ==~ /(?i)^(license|notice|copying)([-._ ].*)?$/ }
+        runtimeArtifacts.get().resolvedConfiguration.resolvedArtifacts.sort {it.moduleVersion.id.toString()}.each { artifact ->
+            def refs = [] as Set
+            if (artifact.file.name.endsWith('.jar') || artifact.file.name.endsWith('.aar')) {
+                new ZipFile(artifact.file).withCloseable { zip ->
+                    zip.entries().each { entry ->
+                        if (!entry.directory && isNotice(entry.name))
+                            zip.getInputStream(entry).withCloseable { refs << include(it.getText('UTF-8')) }
+                        if (entry.name == 'classes.jar') new ZipInputStream(zip.getInputStream(entry)).withCloseable { nested ->
+                            for (def child = nested.nextEntry; child != null; child = nested.nextEntry) {
+                                if (!child.directory && isNotice(child.name)) refs << include(new String(nested.readAllBytes(), 'UTF-8'))
+                            }
+                        }
+                    }
+                }
+            }
+            index << ([artifact.moduleVersion.id.toString()] + refs.toList()).join(' · ')
+        }
+        new File(dir,'index.txt').setText(index.join('\n') + '\n','UTF-8')
+    }
+}

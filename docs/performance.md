@@ -1,5 +1,27 @@
 # 性能与稳定性
 
+## M2 Android Release
+
+无窗口 Android 模拟器，x86_64 Release，Slint 1.19.1、Media3 1.9.2。API 29 的压力曲库由 1,000 张专辑和 10,000 个实际 FLAC 文件组成，每首两分钟，文件名含中日文、英文和 emoji。另有七个格式样本和一个缺失的 M3U8 引用。[设备、系统构建与复验命令](decisions/android-m2.md)
+
+| 测量 | 方法与结果 |
+| --- | --- |
+| 扫描与浏览 | UI 手动触发首扫，到数据库记录扫描完成约 5.2 秒，含 ADB 触发开销。单次导入 10,000 首，设置页在扫描中分批显示曲数。改变文件修改时间后，在已发现 2,000 首时通过 UI 暂停并取消；下次扫描完成。 |
+| 万首系统队列 | 从歌曲视图建立逻辑队列，插播后共 10,008 项。系统会话保持 65 项。连续下一首 70 次、上一首 48 次，在两个方向均跨越窗口边界。 |
+| 位置持久化 | 暂停并覆盖安装后，恢复同一逻辑队列项，MediaSession 回读 35,820 ms，状态为暂停。 |
+
+后台测试使用 7,330 秒的本地静音 FLAC。通过 ADB 按分钟读取系统媒体会话、进程 PSS 与屏幕状态。CSV 中的位置根据媒体会话上次报告的进度和系统时钟推算，另记录可取得的播放器暂停回读。API 26 接近一小时门槛时缩短了采样间隔。
+
+| 模拟器 | 息屏实测 | PSS 范围 | 记录 |
+| --- | --- | --- | --- |
+| API 26，系统 FLAC 兼容路径 | 从首个样本 37,297 ms 到暂停回读 3,705,462 ms，前进 61 分 8 秒 | 60.5–62.8 MiB | [78 次采样](performance/m2-android-api26.csv) |
+| API 29，10,008 项队列，Activity 已移除 | 40 分 9 秒。首末采样从 5,300 ms 到 2,414,571 ms，停止时已保存 2,417,515 ms | 77.6–80.6 MiB | [41 次采样](performance/m2-android-api29.csv) |
+| API 34，Activity 已移除 | 从首个样本 49,938 ms 到暂停回读 5,638,648 ms，前进 93 分 9 秒 | 26.5–81.6 MiB | [93 次采样](performance/m2-android-api34.csv) |
+
+三组数据取自 M2 开发期间的 Release 包。各组采样期间均为同一播放进程、同一曲目，屏幕状态为 Asleep。API 29、34 按要求提前停止。后续单项验收最多 3 分钟。API 29 停止时遇到旧 ADB 媒体命令的兼容问题，详见 [设备测试表](decisions/android-m2.md)。
+
+![三台 Android 模拟器息屏播放期间采样的进程 PSS](performance/m2-android-background-memory.png)
+
 ## M1 Windows Release
 
 2026-12-01 至 12-02，沿用下方 M0 的 Windows 11 参考机、Slint 1.19.1 和 Rust 1.100.1。数值取 Release EXE 或 Release 验收目标。计时前保留操作系统文件缓存。下表记录 M1 首次验收的基线。
@@ -21,10 +43,10 @@
 
 Release 音频探针从 12 月 1 日 23:31 播放到 12 月 2 日 01:31（日本时间）。44.1 kHz 双声道静音 FLAC 在 48 kHz WASAPI 共享端点自然结束，结束位置为 7,200.000 秒，进程退出码为 0。每 30 秒读取进程工作集与累计 CPU，取得 240 个样本。启动一分钟后的工作集为 14.71–14.97 MiB，末次采样 14.93 MiB。按参考机 16 个逻辑处理器折算，平均整机 CPU 占比为 0.044%。
 
+后续复验用仓库中的短音频验证自然结束。
+
 ```powershell
-$audioSample = Join-Path $env:TEMP 'weiwan-silent-2h.flac'
-ffmpeg -nostdin -f lavfi -i anullsrc=r=44100:cl=stereo -t 7200 -c:a flac $audioSample
-cargo run --release --locked -p weiwan-playback --example audio-probe -- play $audioSample
+cargo run --release --locked -p weiwan-playback --example audio-probe -- play tests/fixtures/audio/silence-44100.flac
 ```
 
 ![Windows 音频引擎两小时和托盘应用二十分钟的工作集实测曲线](performance/m1-playback-memory.png)

@@ -173,4 +173,21 @@ fn slider_gestures_list_focus_and_volume_popup() {
     click(window, 826., 426.);
     let adjusted = ui.get_volume();
     assert!((0.1..0.9).contains(&adjusted) && adjusted != previous);
+
+    let mobile = MobileWindow::new().unwrap();
+    mobile.global::<Theme>().set_mobile(true);
+    mobile_fixture::show(&mobile, "folder-picker", 8);
+    mobile.show().unwrap();
+    let window = mobile.window();
+    window.set_size(LogicalSize::new(360., 780.));
+    window.take_snapshot().unwrap();
+    let actions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = actions.clone();
+    mobile
+        .global::<Phone>()
+        .on_act(move |action, _| observed.borrow_mut().push(action.to_string()));
+    click(window, 327., 172.);
+    click(window, 77., 172.);
+    click(window, 291., 748.);
+    assert_eq!(*actions.borrow(), ["check", "row", "add-picked"]);
 }

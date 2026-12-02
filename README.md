@@ -1,6 +1,6 @@
 # 未完 · Weiwan
 
-未完是 Windows 和 Android 的本地音乐播放器。Windows 当前版本为 0.2.0，对应 v1.2 需求的 M1。Android 当前为 M0 技术验证版。[开发进度](docs/progress.md)
+未完是 Windows 和 Android 的本地音乐播放器。Windows 可用版为 M1（0.2.0），Android 可用版为 M2（0.3.0）。[开发进度](docs/progress.md)
 
 ## Windows
 
@@ -22,6 +22,8 @@ cargo build --locked --release -p weiwan-windows-app
 
 以下命令运行工作区测试、检查 UI，并单独生成截图。
 
+本项目供个人自用。日常 Android 验证选一台 Android 14 或 16 模拟器，真机以用户的 Android 17 手机为准。单个测试最多 3 分钟，息屏播放默认观察 1 分钟。[验收要求](docs/未完_Weiwan_本地音乐播放器_PRD_v1.2.md#5-非功能需求资源稳定性与测试)
+
 ```powershell
 cargo test --locked --release --workspace
 ./tools/ui-lint.ps1
@@ -34,21 +36,25 @@ cargo build --locked --release -p weiwan-ui-gallery
 
 ### Git 中的验收材料
 
-Git 保留阶段报告、测试夹具、各阶段代表截图和 Android 模拟器实测图。M1 全矩阵可用上述 `--all` 命令生成，输出到 `docs/screenshots/m1` 可还原阶段截图目录。EXE、ZIP、APK、构建缓存和本地签名材料由根目录的 `.gitignore` 排除。
+Git 保留阶段报告、测试夹具、各阶段代表截图和 Android 模拟器实测图。M2 手机矩阵使用 `--all --layout mobile --out ./docs/screenshots/m2` 生成。完整的 `--all` 命令同时生成桌面截图。EXE、ZIP、APK、构建缓存和本地签名材料由根目录的 `.gitignore` 排除。
 
 ## Android
 
-从 `apps/android` 使用 Gradle Wrapper 构建。M0 的 Gradle 与 Rust 均采用 Release，测试包使用开发签名。手机使用 arm64-v8a，桌面 Android 模拟器可选 x86_64。
+安装包位于 `target/Weiwan-M2-android.apk`，支持 Android 8.0（API 26）及以上，包含 arm64-v8a 与 x86_64。可以将 APK 复制到手机后点开安装，也可以在已连接的测试设备上运行 `adb -s <设备序列号> install -r target/Weiwan-M2-android.apk`。
+
+首次启动后点“授予文件访问权限”。Android 11 及以上会打开系统的“所有文件访问权限”设置，Android 8–10 使用系统存储权限弹框。回到未完，点“选择音乐文件夹”，勾选一个或多个目录，再点“添加并扫描”。选择器会推荐已存在的 `Music` 和 `音乐`。进入“设置”可增删目录、重新扫描，或导出歌单和 JSON 备份。
+
+底部“音乐库”“搜索”“歌单”各自保留浏览位置。点歌曲播放，点迷你播放器展开封面、歌词和队列。移到后台或划掉应用界面后，可继续从系统媒体卡或耳机媒体键控制播放。
+
+在仓库根目录使用 PowerShell 7 构建。需要 JDK、Android SDK 36、Build Tools 36.0.0、NDK 30.0.14904198，并设置 `ANDROID_HOME`。脚本会编译两个 ABI，使用本机 Android 开发签名，核验 APK 后复制到 `target/`。
 
 ```powershell
 rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
-Push-Location apps/android
-./gradlew.bat assembleRelease -Pm0Probe=true -Pabis=arm64-v8a
-Pop-Location
+./tools/package-android.ps1
 ```
 
-首次进入应用点“授予权限”，再读取内部存储的 `Music` 和 `音乐` 文件夹。开发环境、APK 体积、权限与服务验证详见 [Android 集成记录](docs/decisions/android-m0.md)。
+设备、格式、后台播放和截图见 [Android M2 验收记录](docs/decisions/android-m2.md)。
 
 ## 技术记录
 

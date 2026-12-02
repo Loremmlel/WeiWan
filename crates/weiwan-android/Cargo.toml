@@ -1,6 +1,6 @@
 [package]
 name = "weiwan-android"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -17,6 +17,13 @@ path = "src/logic.rs"
 
 [target.'cfg(target_os = "android")'.dependencies]
 weiwan-library = { path = "../weiwan-library" }
+weiwan-domain = { path = "../weiwan-domain" }
+weiwan-persistence = { path = "../weiwan-persistence" }
+anyhow = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4","serde"] }
+rand = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
 jni = "0.21.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

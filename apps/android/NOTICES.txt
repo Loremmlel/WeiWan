@@ -1,0 +1,9 @@
+未完 0.3.0 · MIT License
+Slint 1.19.1 · Slint Royalty-Free 2.0 · https://slint.dev/license/
+AndroidX Media3 1.9.2 · Apache License 2.0 · https://github.com/androidx/media
+Lofty · MIT OR Apache-2.0 · https://github.com/Serial-ATA/lofty-rs
+rusqlite · MIT · https://github.com/rusqlite/rusqlite
+SQLite · 公有领域 · https://sqlite.org/copyright.html
+image · MIT OR Apache-2.0 · https://github.com/image-rs/image
+Lucide · ISC · https://lucide.dev/license
+Rust 依赖的完整许可见 APK assets/licenses/index.txt。

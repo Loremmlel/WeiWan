@@ -74,6 +74,6 @@ cargo test --locked --manifest-path crates/weiwan-android/Cargo.toml
 
 ## 真机补验
 
-Android 8 / API 26、arm64 手机与厂商后台回收、电池消耗、蓝牙耳机物理键、锁屏 60 分钟和两小时稳定性仍需真机验收。模拟器的 `headsethook` 验证了系统媒体键分发链路。这里的短时息屏记录和模拟器 PSS 作为 M0 可行性依据，真机数据另列。
+模拟器的 `headsethook` 验证了系统媒体键分发链路。这里的息屏记录和模拟器 PSS 作为 M0 可行性依据。后续真机补验在用户的 Android 17 手机上检查耳机物理键、锁屏和后台回收，每个测试最多 3 分钟。
 
 Slint 的 NativeActivity 接入要求来自[官方 Android 指南](https://docs.slint.dev/latest/docs/slint/guide/platforms/mobile/android/)。前台服务的生命周期依据 [Media3 后台播放文档](https://developer.android.com/media/media3/session/background-playback)。新系统的授权路径依据 [Android 所有文件访问权限说明](https://developer.android.com/training/data-storage/manage-all-files)。

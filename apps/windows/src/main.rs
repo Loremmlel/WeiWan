@@ -2,7 +2,7 @@
 
 mod actions;
 mod app;
-mod browse;
+use weiwan_persistence::browse;
 #[cfg(test)]
 mod flow_test;
 mod native;

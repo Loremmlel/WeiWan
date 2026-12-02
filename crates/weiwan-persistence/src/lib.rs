@@ -65,6 +65,7 @@ impl ScanReport {
 pub struct Store {
     conn: Connection,
     data_dir: PathBuf,
+    codec_probe: Option<fn(&mut TrackFile)>,
 }
 
 pub fn now() -> i64 {
@@ -80,11 +81,6 @@ fn signature(metadata: &std::fs::Metadata) -> (i64, i64) {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(-1, |t| t.as_nanos() as i64);
     (metadata.len() as i64, modified)
-}
-fn read_playable_metadata(file: &mut TrackFile) {
-    weiwan_library::read_metadata(file);
-    #[cfg(windows)]
-    probe_windows_codec(file);
 }
 
 #[cfg(windows)]
@@ -155,7 +151,25 @@ fn merge_track(tx: &rusqlite::Transaction<'_>, target: &str, old: &str) -> Resul
 }
 
 impl Store {
+    pub fn set_codec_probe(&mut self, probe: fn(&mut TrackFile)) {
+        self.codec_probe = Some(probe);
+    }
+    fn read_metadata(&self, file: &mut TrackFile) {
+        weiwan_library::read_metadata(file);
+        if let Some(probe) = self.codec_probe {
+            probe(file);
+        }
+    }
     pub fn open(path: &Path, default_root: &Path) -> Result<Self> {
+        Self::open_with_root(path, Some(default_root))
+    }
+
+    /// The mobile user explicitly selects the first library folders.
+    pub fn open_unconfigured(path: &Path) -> Result<Self> {
+        Self::open_with_root(path, None)
+    }
+
+    fn open_with_root(path: &Path, default_root: Option<&Path>) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -182,10 +196,12 @@ impl Store {
                 } else {
                     tx.execute_batch(&schema.replace("COLLATE NOCASE", "COLLATE BINARY"))?;
                 }
-                tx.execute(
-                    "INSERT INTO roots(path,id) VALUES (?1,?2)",
-                    params![default_root.to_string_lossy(), Uuid::new_v4().to_string()],
-                )?;
+                if let Some(default_root) = default_root {
+                    tx.execute(
+                        "INSERT INTO roots(path,id) VALUES (?1,?2)",
+                        params![default_root.to_string_lossy(), Uuid::new_v4().to_string()],
+                    )?;
+                }
             }
             tx.commit()?;
         }
@@ -248,6 +264,10 @@ impl Store {
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
         Ok(Self {
             conn,
+            #[cfg(windows)]
+            codec_probe: Some(probe_windows_codec),
+            #[cfg(not(windows))]
+            codec_probe: None,
             data_dir: path.parent().unwrap_or(Path::new(".")).to_owned(),
         })
     }
@@ -301,6 +321,13 @@ impl Store {
     }
     pub fn set<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
         self.conn.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,serde_json::to_string(value)?])?;
+        Ok(())
+    }
+    pub fn mark_storage_unavailable(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE roots SET available=0 WHERE enabled=1", [])?;
+        tx.execute("UPDATE tracks SET missing=1 WHERE missing=0", [])?;
+        tx.commit()?;
         Ok(())
     }
     pub fn roots(&self) -> Result<Vec<Root>> {
@@ -491,7 +518,7 @@ impl Store {
                             report.reused += 1;
                         }
                     } else {
-                        read_playable_metadata(&mut file);
+                        self.read_metadata(&mut file);
                         match file.tags.status {
                             FileStatus::Error => report.issue(&file.path, "corrupt"),
                             FileStatus::Unsupported => report.issue(&file.path, "unsupported"),
@@ -633,7 +660,7 @@ impl Store {
                 .into_owned(),
             ..Default::default()
         };
-        read_playable_metadata(&mut file);
+        self.read_metadata(&mut file);
         ensure!(
             matches!(
                 file.tags.status,
@@ -804,5 +831,8 @@ pub fn apply_fields(file: &mut TrackFile, fields: &Fields) {
     }
 }
 
+pub mod artwork;
 pub mod backup;
+pub mod browse;
 mod covers;
+pub mod m3u;

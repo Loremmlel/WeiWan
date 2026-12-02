@@ -1,0 +1,1225 @@
+import { Theme } from "../shared/theme.slint";
+import {
+    Label,
+    ActionButton,
+    IconControl,
+    SearchField,
+    SeekSlider,
+} from "../shared/components.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import { SlintAttribution } from "about.slint";
+export { Theme }
+export struct MobileRow {
+    id: int,
+    art: int,
+    title: string,
+    detail: string,
+    extra: string,
+    kind: string,
+    checked: bool,
+    status: int
+}
+export struct MobileGrid {cells: [MobileRow]}
+export struct EditField { key: string, label: string, value: string, original: string }
+
+export global Phone {
+    callback act(string, int);
+    callback reorder(bool, int, int);
+    pure callback picture(int, int, int) -> image;
+    in-out property <int> art-revision;
+    in property <image> blank;
+    in-out property <int> page;
+    in-out property <int> tab;
+    in-out property <string> title;
+    in-out property <string> subtitle;
+    in-out property <bool> grid-mode;
+    in-out property <[string]> crumbs;
+    in-out property <[MobileRow]> rows;
+    in-out property <[MobileGrid]> grid;
+    in-out property <[MobileRow]> preview;
+    in-out property <MobileRow> hero;
+    in-out property <bool> has-songs;
+    in-out property <bool> permitted;
+    in-out property <bool> has-roots;
+    in-out property <bool> denied;
+    in-out property <string> problem;
+    in-out property <bool> scanning;
+    in-out property <bool> paused-scan;
+    in-out property <int> discovered;
+    in-out property <bool> pick-folders;
+    in-out property <bool> custom-order;
+    in-out property <int> picked;
+    in-out property <string> crumb;
+    in-out property <string> empty;
+    in-out property <string> locator;
+    in-out property <string> sort-label;
+    in-out property <string> query;
+    in-out property <bool> full;
+    in-out property <bool> lyrics-mode;
+    in-out property <bool> has-current;
+    in-out property <MobileRow> current;
+    in-out property <bool> playing;
+    in-out property <bool> loading;
+    in-out property <bool> shuffle;
+    in-out property <int> repeat-mode;
+    in-out property <float> fraction;
+    in-out property <float> mini-fraction;
+    in-out property <string> elapsed;
+    in-out property <string> total;
+    in-out property <string> context-name;
+    in-out property <[MobileRow]> lyrics;
+    in-out property <string> plain;
+    in-out property <string> lyric-source;
+    in-out property <int> active-line:-1;
+    in-out property <bool> queue-open;
+    in-out property <[MobileRow]> queue;
+    in-out property <string> sheet;
+    in-out property <[MobileRow]> options;
+    in-out property <string> dialog;
+    in-out property <string> detail;
+    in-out property <string> input;
+    in-out property <[EditField]> fields;
+    in-out property <string> note;
+    in-out property <bool> undoable;
+}
+
+component Icon inherits IconControl {
+    width: Theme.sp-7;
+    height: self.width;
+}
+
+component HoldArea inherits TouchArea {
+    callback tap();
+    callback held();
+    private property <bool> consumed;
+    pointer-event(e) => { if e.kind == PointerEventKind.down { self.consumed = false; } }
+
+    Timer {
+        interval: 500ms;
+        running: root.pressed && !root.consumed && abs(root.mouse-y - root.pressed-y) < 8px;
+        triggered => { root.consumed = true; root.held(); }
+    }
+
+    clicked => { if !root.consumed { root.tap(); } }
+}
+
+component Art inherits Rectangle {
+    in property <MobileRow> item;
+    in property <int> side:96;
+    private property <image> bitmap: item.art >= 0 ? Phone.picture(item.art,side,Phone.art-revision) : Phone.blank;
+    private property <bool> large:root.width > 96px;
+    clip: true;
+    border-radius: Theme.r-md;
+    background: Theme.sage;
+    if root.bitmap.width > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.bitmap;
+        image-fit: cover;
+    }
+    if root.bitmap.width == 0:Label {
+        width: parent.width;
+        horizontal-alignment: center;
+        color: Theme.muted;
+        font-size: root.large ? Theme.fs-hero : Theme.fs-title;
+        text: root.item.extra == "" ? "♪" : root.item.extra;
+    }
+}
+
+component Entry inherits Rectangle {
+    in property <MobileRow> item;
+    in property <bool> queue-line;
+    height: item.kind == "section" ? 40px : (item.kind == "pick" || item.kind == "recommend") ? 56px : max(Theme.sp-8,Theme.fs-body + Theme.fs-secondary + Theme.sp-4);
+    accessible-role: button;
+    accessible-label: item.title;
+    accessible-action-default => { Phone.act(root.queue-line ? "queue-jump" : "row",item.id); }
+    background: hit.pressed ? Theme.pressed : transparent;
+
+    hit := HoldArea {
+        enabled: root.item.kind != "section";
+        tap => { Phone.act(root.queue-line ? "queue-jump" : "row",root.item.id); }
+        held => { Phone.act(root.queue-line ? "queue-menu" : "more",root.item.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.sp-4;
+        padding-right: Theme.sp-2;
+        spacing: Theme.sp-3;
+        cross-axis-alignment: center;
+        if root.item.kind == "song" || root.item.kind == "album" || root.item.kind == "playlist" || root.queue-line:Art {
+            width: Theme.sp-7;
+            height: self.width;
+            item: root.item;
+        }
+        if root.item.kind == "artist":Rectangle {
+            width: Theme.sp-7;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.sage;
+
+            Label {
+                text: root.item.extra;
+                horizontal-alignment: center;
+                width: parent.width;
+            }
+        }
+        if root.item.kind == "folder" || root.item.kind == "pick" || root.item.kind == "recommend":Image {
+            width: Theme.sp-5;
+            height: self.width;
+            colorize: Theme.accent-text;
+            source: @image-url("../shared/icons/folder.svg");
+        }
+        if root.item.kind == "favorite" || root.item.kind == "recent":Rectangle {
+            width: Theme.sp-7;
+            height: self.width;
+            background: Theme.selected;
+            border-radius: Theme.r-sm;
+
+            Image {
+                width: 24px;
+                height: self.width;
+                colorize: Theme.accent-text;
+                source: root.item.kind == "favorite" ? @image-url("../shared/icons/heart.svg") : @image-url("../shared/icons/history.svg");
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            Label {
+                min-width: 0px;
+                text: root.item.title;
+                color: root.item.status != 0 ? Theme.muted : Theme.ink;
+                font-weight: root.item.kind == "section" ? Theme.fw-strong : Theme.fw-regular;
+                font-size: root.item.kind == "section" ? Theme.fs-secondary : Theme.fs-body;
+            }
+
+            if root.item.detail != "":Label {
+                min-width: 0px;
+                text: root.item.detail;
+                color: Theme.muted;
+                font-size: Theme.fs-secondary;
+            }
+        }
+
+        if root.item.kind == "pick" || root.item.kind == "recommend":Rectangle {
+            width: Theme.sp-7;
+            height: self.width;
+
+            Rectangle {
+                width: 22px;
+                height: self.width;
+                border-width: Theme.hairline;
+                border-color: root.item.checked ? Theme.accent : Theme.rule-strong;
+                border-radius: Theme.r-sm;
+                background: root.item.checked ? Theme.accent : transparent;
+                if root.item.checked:Image {
+                    width: 16px;
+                    height: self.width;
+                    source: @image-url("../shared/icons/check.svg");
+                    colorize: Theme.on-accent;
+                }
+            }
+
+            TouchArea {
+                accessible-role: checkbox;
+                accessible-label: root.item.title;
+                accessible-checked: root.item.checked;
+                clicked => { Phone.act("check",root.item.id); }
+            }
+        }
+        if root.item.kind == "song" || root.item.kind == "playlist" || root.item.kind == "album" || root.queue-line:Icon {
+            icon: @image-url("../shared/icons/ellipsis.svg");
+            label: @tr("更多");
+            activated => { Phone.act(root.queue-line ? "queue-menu" : "more",root.item.id); }
+        }
+        if (root.queue-line || (Phone.page == 11 && Phone.custom-order)) && root.item.kind == "song":Rectangle {
+            width: Theme.sp-7;
+            height: self.width;
+
+            Image {
+                width: Theme.sp-5;
+                height: self.width;
+                source: @image-url("../shared/icons/grip-vertical.svg");
+                colorize: Theme.muted;
+            }
+
+            TouchArea {
+                pointer-event(e) => { if e.kind == PointerEventKind.up && e.button == PointerEventButton.left { let delta = round((self.mouse-y - self.pressed-y) / root.height); if delta != 0 { Phone.reorder(root.queue-line,root.item.id,delta); } } }
+            }
+        }
+    }
+}
+
+component Tile inherits VerticalLayout {
+    in property <MobileRow> item;
+    spacing: Theme.sp-1;
+
+    Rectangle {
+        height: self.width;
+
+        Art {
+            width: parent.width;
+            height: self.width;
+            side: 320;
+            item: root.item;
+        }
+
+        HoldArea {
+            accessible-role: button;
+            accessible-label: root.item.title;
+            tap => { Phone.act("row",root.item.id); }
+            held => { Phone.act("more",root.item.id); }
+        }
+    }
+
+    Label {
+        text: root.item.title;
+        min-width: 0px;
+        font-weight: Theme.fw-strong;
+    }
+
+    Label {
+        text: root.item.detail;
+        min-width: 0px;
+        font-size: Theme.fs-secondary;
+        color: Theme.muted;
+    }
+}
+
+component DetailHead inherits VerticalLayout {
+    padding-left: Theme.sp-4;
+    padding-right: Theme.sp-4;
+    spacing: Theme.sp-3;
+    if Phone.page == 9 || Phone.page == 11:HorizontalLayout {
+        alignment: center;
+
+        Art {
+            width: 200px;
+            height: self.width;
+            item: Phone.hero;
+            side: 320;
+        }
+    }
+    Label {
+        text: Phone.title;
+        font-size: Theme.fs-hero;
+        font-weight: Theme.fw-strong;
+    }
+
+    Label {
+        text: Phone.subtitle;
+        color: Theme.muted;
+        font-size: Theme.fs-secondary;
+    }
+
+    if Phone.has-songs:HorizontalLayout {
+        spacing: Theme.sp-2;
+
+        ActionButton {
+            primary: true;
+            label: @tr("播放全部");
+            activated => { Phone.act("play-all",0); }
+        }
+
+        ActionButton {
+            label: @tr("随机播放");
+            activated => { Phone.act("random",0); }
+        }
+    }
+}
+
+component FullPlayer inherits Rectangle {
+    background: Theme.paper;
+
+    VerticalLayout {
+        padding-left: Theme.sp-5;
+        padding-right: Theme.sp-5;
+        padding-bottom: Theme.sp-4;
+        spacing: Theme.sp-2;
+
+        HorizontalLayout {
+            height: 56px;
+            cross-axis-alignment: center;
+
+            Icon {
+                icon: @image-url("../shared/icons/arrow-down.svg");
+                label: @tr("收起");
+                activated => { Phone.act("back",0); }
+            }
+
+            Label {
+                text: @tr("播放自 {}", Phone.context-name);
+                horizontal-stretch: 1;
+                horizontal-alignment: center;
+                font-size: Theme.fs-caption;
+                color: Theme.muted;
+            }
+
+            Icon {
+                icon: @image-url("../shared/icons/ellipsis.svg");
+                label: @tr("更多");
+                activated => { Phone.act("current-menu",0); }
+            }
+        }
+
+        if !Phone.lyrics-mode:Rectangle {
+            vertical-stretch: 1;
+
+            Art {
+                width: max(0px,min(360px,parent.width - Theme.sp-4,parent.height));
+                height: self.width;
+                item: Phone.current;
+                side: 800;
+                border-radius: Theme.r-lg;
+
+                TouchArea {
+                    clicked => { Phone.act("lyrics",0); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.sp-3;
+            cross-axis-alignment: center;
+            if Phone.lyrics-mode:Art {
+                item: Phone.current;
+                width: Theme.sp-7;
+                height: self.width;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+
+                Label {
+                    text: Phone.current.title;
+                    font-size: Theme.fs-headline;
+                    font-weight: Theme.fw-strong;
+                    min-width: 0px;
+                }
+
+                Label {
+                    text: Phone.current.detail;
+                    color: Theme.muted;
+                    min-width: 0px;
+                }
+            }
+
+            Icon {
+                icon: @image-url("../shared/icons/heart.svg");
+                active: Phone.current.checked;
+                label: @tr("收藏");
+                activated => { Phone.act("current-favorite",0); }
+            }
+        }
+
+        if Phone.lyrics-mode:Rectangle {
+            vertical-stretch: 1;
+
+            follow := Timer {
+                interval: 4000ms;
+                running: false;
+                triggered => { self.running = false; }
+            }
+
+            if Phone.lyrics.length > 0:lyric-list := ListView {
+                horizontal-scrollbar-policy: always-off;
+                in property <int> active:follow.running ? -1 : Phone.active-line;
+                changed active => { if active >= 0 && !follow.running { self.ensure-row-visible(active,ScrollBehavior.smooth); } }
+                for line[i] in Phone.lyrics: Rectangle {
+                    height: lyric-text.preferred-height;
+
+                    lyric-text := VerticalLayout {
+                        padding-top: Theme.sp-2;
+                        padding-bottom: Theme.sp-2;
+
+                        Label {
+                            wrap: word-wrap;
+                            text: line.title;
+                            color: i == Phone.active-line ? Theme.ink : Theme.muted;
+                            font-weight: i == Phone.active-line ? Theme.fw-strong : Theme.fw-regular;
+                            font-size: Theme.fs-lyric;
+                        }
+
+                        if line.detail != "":Label {
+                            wrap: word-wrap;
+                            text: line.detail;
+                            color: Theme.muted;
+                            font-size: Theme.fs-lyric-trans;
+                        }
+                    }
+
+                    TouchArea {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        clicked => { follow.running = false; Phone.act("line",i); }
+                        pointer-event(e) => { if e.kind == PointerEventKind.down { follow.running = true; } }
+                    }
+                }
+            }
+            if Phone.lyrics.length == 0:plain-view := ScrollView {
+                horizontal-scrollbar-policy: always-off;
+
+                VerticalLayout {
+                    width: plain-view.visible-width;
+                    spacing: Theme.sp-3;
+
+                    Label {
+                        text: Phone.plain == "" ? @tr("暂无歌词") : @tr("未同步歌词");
+                        color: Theme.muted;
+                    }
+
+                    Label {
+                        text: Phone.plain;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        if Phone.lyrics-mode && Phone.lyric-source != "":Label {
+            text: Phone.lyric-source;
+            font-size: Theme.fs-caption;
+            color: Theme.muted;
+        }
+        SeekSlider {
+            height: Theme.button-target;
+            value: Phone.fraction;
+            label: @tr("播放进度");
+            enabled: Phone.has-current;
+            committed(v) => { Phone.act("seek",round(v * 100000)); }
+        }
+
+        HorizontalLayout {
+            Label {
+                text: Phone.elapsed;
+                font-size: Theme.fs-caption;
+                color: Theme.muted;
+            }
+
+            Label {
+                text: Phone.total;
+                horizontal-alignment: right;
+                font-size: Theme.fs-caption;
+                color: Theme.muted;
+            }
+        }
+
+        HorizontalLayout {
+            height: 72px;
+            cross-axis-alignment: center;
+            alignment: space-between;
+
+            Icon {
+                icon: @image-url("../shared/icons/shuffle.svg");
+                active: Phone.shuffle;
+                label: @tr("随机");
+                activated => { Phone.act("shuffle",0); }
+            }
+
+            Icon {
+                icon: @image-url("../shared/icons/skip-back.svg");
+                label: @tr("上一首");
+                activated => { Phone.act("previous",0); }
+            }
+
+            Icon {
+                width: 72px;
+                height: self.width;
+                primary: true;
+                enabled: !Phone.loading;
+                icon: Phone.playing ? @image-url("../shared/icons/pause.svg") : @image-url("../shared/icons/play.svg");
+                label: Phone.playing ? @tr("暂停") : @tr("播放");
+                activated => { Phone.act("toggle",0); }
+            }
+
+            Icon {
+                icon: @image-url("../shared/icons/skip-forward.svg");
+                label: @tr("下一首");
+                activated => { Phone.act("next",0); }
+            }
+
+            Icon {
+                icon: Phone.repeat-mode == 2 ? @image-url("../shared/icons/repeat-1.svg") : @image-url("../shared/icons/repeat.svg");
+                active: Phone.repeat-mode > 0;
+                label: @tr("循环");
+                activated => { Phone.act("repeat",0); }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: space-between;
+
+            Icon {
+                icon: @image-url("../shared/icons/mic-vocal.svg");
+                active: Phone.lyrics-mode;
+                label: @tr("歌词");
+                activated => { Phone.act("lyrics",0); }
+            }
+
+            Icon {
+                icon: @image-url("../shared/icons/list-music.svg");
+                label: @tr("播放队列");
+                activated => { Phone.act("queue",0); }
+            }
+        }
+    }
+}
+
+export component MobileWindow inherits Window {
+    title: @tr("未完");
+    background: Theme.paper;
+    private property <bool> first-use:Phone.page < 5 && (!Phone.permitted || !Phone.has-roots);
+    out property <int> columns:root.width >= 600px ? 3 : 2;
+    public function focus-search() { search.focus(); }
+    public function top() { list.content-y = 0px; }
+    public function scroll-at() -> length { return list.content-y; }
+    public function restore-scroll(p: length) { list.content-y = p; }
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(e) => { if e.text == Key.Back { Phone.act("back",0); return accept; } return reject; }
+
+        surface := Rectangle {
+            x: root.safe-area-insets.left;
+            y: root.safe-area-insets.top;
+            width: root.width - self.x - root.safe-area-insets.right;
+            height: root.height - self.y - max(root.safe-area-insets.bottom,root.virtual-keyboard-size.height);
+
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 56px;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-2;
+                    cross-axis-alignment: center;
+                    if Phone.page == 8 || (Phone.page >= 9 && Phone.page != 13):Icon {
+                        icon: Phone.page == 14 ? @image-url("../shared/icons/x.svg") : @image-url("../shared/icons/arrow-left.svg");
+                        label: @tr("返回");
+                        activated => { Phone.act("back",0); }
+                    }
+                    Label {
+                        text: Phone.title;
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        font-size: Phone.page >= 9 && Phone.page != 13 ? Theme.fs-title : Theme.fs-display;
+                        font-weight: Theme.fw-strong;
+                    }
+
+                    if Phone.page == 7:Icon {
+                        icon: @image-url("../shared/icons/plus.svg");
+                        label: @tr("新建歌单");
+                        activated => { Phone.act("new-list",0); }
+                    }
+                    if Phone.page < 5:Icon {
+                        icon: @image-url("../shared/icons/settings.svg");
+                        label: @tr("设置");
+                        activated => { Phone.act("settings",0); }
+                    }
+                    if Phone.page == 9 || Phone.page == 11:Icon {
+                        icon: @image-url("../shared/icons/ellipsis.svg");
+                        label: @tr("更多");
+                        activated => { Phone.act("collection-menu",0); }
+                    }
+                }
+
+                if Phone.page < 5:HorizontalLayout {
+                    height: Theme.sp-7;
+                    for name[i] in [@tr("歌曲"), @tr("专辑"), @tr("歌手"), @tr("文件夹")]: Rectangle {
+                        private property <bool> selected:Phone.page == (i < 2 ? i : i + 1);
+
+                        Label {
+                            text: name;
+                            horizontal-alignment: center;
+                            width: parent.width;
+                            color: parent.selected ? Theme.accent-text : Theme.muted;
+                            font-weight: parent.selected ? Theme.fw-strong : Theme.fw-regular;
+                        }
+
+                        if Phone.page == (i < 2 ? i : i + 1):Rectangle {
+                            y: parent.height - 2px;
+                            height: 2px;
+                            width: Theme.sp-6;
+                            background: Theme.accent;
+                        }
+                        TouchArea {
+                            accessible-role: tab;
+                            accessible-label: name;
+                            clicked => { Phone.act("library-tab",i); }
+                        }
+                    }
+                }
+                search := SearchField {
+                    visible: Phone.page == 13;
+                    height: self.visible ? Theme.field-height : 0px;
+                    query <=> Phone.query;
+                    edited(q) => { Phone.act("search",0); }
+                }
+
+                if (Phone.denied || Phone.problem != "") && Phone.page < 5:HorizontalLayout {
+                    padding-left: Theme.sp-4;
+                    cross-axis-alignment: center;
+
+                    Label {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: Phone.denied ? @tr("未获得文件访问权限") : Phone.problem;
+                        color: Theme.danger;
+                        font-size: Theme.fs-secondary;
+                    }
+
+                    ActionButton {
+                        label: Phone.denied ? @tr("去设置") : @tr("查看");
+                        activated => { Phone.act(Phone.denied ? "grant" : "settings",0); }
+                    }
+                }
+                if Phone.scanning && (Phone.page < 5 || Phone.page == 8):HorizontalLayout {
+                    padding-left: Theme.sp-4;
+                    cross-axis-alignment: center;
+
+                    Label {
+                        min-width: 0px;
+                        horizontal-stretch: 1;
+                        text: @tr("正在扫描 · 已发现 {}",Phone.discovered);
+                        font-size: Theme.fs-secondary;
+                    }
+
+                    ActionButton {
+                        label: Phone.paused-scan ? @tr("继续") : @tr("暂停");
+                        activated => { Phone.act("pause-scan",0); }
+                    }
+
+                    ActionButton {
+                        label: @tr("取消");
+                        activated => { Phone.act("cancel-scan",0); }
+                    }
+                }
+                if Phone.page == 12 || Phone.page == 14:ScrollView {
+                    height: Theme.sp-7;
+                    vertical-scrollbar-policy: always-off;
+                    horizontal-scrollbar-policy: as-needed;
+
+                    HorizontalLayout {
+                        padding-left: Theme.sp-4;
+                        spacing: Theme.sp-1;
+                        alignment: start;
+                        for part[i] in Phone.crumbs: Rectangle {
+                            width: caption.preferred-width + 2 * Theme.sp-2;
+                            height: Theme.sp-7;
+
+                            caption := Label {
+                                horizontal-alignment: center;
+                                text: i + 1 < Phone.crumbs.length ? @tr("{} ›",part) : part;
+                                color: Theme.accent-text;
+                                font-size: Theme.fs-secondary;
+                            }
+
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: part;
+                                clicked => { Phone.act("crumb",i); }
+                            }
+                        }
+                    }
+                }
+                if Phone.page < 4 && Phone.has-roots && Phone.permitted:HorizontalLayout {
+                    height: Theme.sp-7;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-3;
+                    alignment: space-between;
+
+                    ActionButton {
+                        label: @tr("随机播放");
+                        enabled: Phone.has-songs;
+                        activated => { Phone.act("random",0); }
+                    }
+
+                    ActionButton {
+                        label: Phone.sort-label;
+                        activated => { Phone.act("sort",0); }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+
+                    list := ListView {
+                        visible: !Phone.grid-mode && Phone.rows.length > 0 && Phone.page != 15 && Phone.page != 16;
+                        horizontal-scrollbar-policy: always-off;
+                        for row in Phone.rows: VerticalLayout {
+                            if row.kind == "hero":DetailHead { }
+                            if row.kind == "strip":ScrollView {
+                                height: 198px;
+                                vertical-scrollbar-policy: always-off;
+
+                                HorizontalLayout {
+                                    padding-left: Theme.sp-4;
+                                    spacing: Theme.sp-4;
+                                    for album in Phone.preview: Tile {
+                                        width: 140px;
+                                        item: album;
+                                    }
+                                }
+                            }
+                            if row.kind != "hero" && row.kind != "strip":Entry {
+                                item: row;
+                            }
+                        }
+                    }
+
+                    if Phone.grid-mode:ListView {
+                        horizontal-scrollbar-policy: always-off;
+                        for group in Phone.grid: HorizontalLayout {
+                            padding-left: Theme.sp-4;
+                            padding-right: Theme.sp-4;
+                            padding-bottom: Theme.sp-5;
+                            spacing: Theme.sp-4;
+                            alignment: start;
+                            for album in group.cells: Tile {
+                                width: (surface.width - Theme.sp-4 * (root.columns + 1)) / root.columns;
+                                item: album;
+                            }
+                        }
+                    }
+                    if Phone.empty != "":VerticalLayout {
+                        alignment: center;
+                        padding-left: Theme.sp-5;
+                        padding-right: Theme.sp-5;
+                        spacing: Theme.sp-3;
+                        if root.first-use:HorizontalLayout {
+                            alignment: center;
+
+                            Image {
+                                width: Theme.sp-7;
+                                height: self.width;
+                                source: @image-url("../shared/icons/music.svg");
+                                colorize: Theme.accent-text;
+                            }
+                        }
+                        if root.first-use:Label {
+                            text: @tr("还没有音乐");
+                            font-size: Theme.fs-headline;
+                            font-weight: Theme.fw-strong;
+                            horizontal-alignment: center;
+                        }
+                        Label {
+                            text: root.first-use ? (Phone.permitted ? @tr("选择存放音乐的文件夹。") : @tr("需要文件访问权限来扫描手机里的音乐文件夹（如 Music 或 音乐）。未完只会读取这些文件。")) : Phone.empty;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                            color: Theme.muted;
+                        }
+
+                        if Phone.page < 5 && (!Phone.permitted || !Phone.has-roots):HorizontalLayout {
+                            alignment: center;
+
+                            ActionButton {
+                                primary: true;
+                                label: Phone.permitted ? @tr("选择音乐文件夹") : @tr("授予文件访问权限");
+                                activated => { Phone.act(Phone.permitted ? "folders" : "grant",0); }
+                            }
+                        }
+                        if root.first-use && !Phone.permitted:Label {
+                            text: @tr("授权后可同时读取文件夹中的歌词与封面。");
+                            font-size: Theme.fs-caption;
+                            color: Theme.muted;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    if Phone.page == 15:VerticalLayout {
+                        padding: Theme.sp-4;
+                        spacing: Theme.sp-3;
+                        alignment: start;
+
+                        Label {
+                            text: @tr("未完 0.3.0");
+                            font-size: Theme.fs-headline;
+                        }
+
+                        Label {
+                            text: @tr("MIT License");
+                        }
+
+                        SlintAttribution { }
+
+                        ActionButton {
+                            label: @tr("开源许可");
+                            activated => { Phone.act("licenses",0); }
+                        }
+
+                        ActionButton {
+                            label: @tr("项目主页");
+                            activated => { Phone.act("homepage",0); }
+                        }
+                    }
+                    if Phone.page == 16:ScrollView {
+                        horizontal-scrollbar-policy: always-off;
+
+                        VerticalLayout {
+                            padding: Theme.sp-4;
+                            spacing: Theme.sp-2;
+                            for field[i] in Phone.fields: VerticalLayout {
+                                Label {
+                                    text: field.label;
+                                    color: Theme.muted;
+                                    font-size: Theme.fs-secondary;
+                                }
+
+                                HorizontalLayout {
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: Theme.field-height;
+                                        background: Theme.surface;
+                                        border-color: Theme.rule;
+                                        border-width: Theme.hairline;
+                                        border-radius: Theme.r-sm;
+
+                                        TextInput {
+                                            x: Theme.sp-2;
+                                            width: parent.width - 2 * self.x;
+                                            text: field.value;
+                                            single-line: true;
+                                            vertical-alignment: center;
+                                            color: Theme.ink;
+                                            font-size: Theme.fs-body;
+                                            edited => { field.value = self.text; }
+                                        }
+                                    }
+
+                                    ActionButton {
+                                        label: @tr("还原");
+                                        activated => { field.value = field.original; }
+                                    }
+                                }
+                            }
+                            ActionButton {
+                                label: @tr("选择单曲封面");
+                                activated => { Phone.act("read-cover",0); }
+                            }
+
+                            ActionButton {
+                                label: @tr("还原单曲封面");
+                                activated => { Phone.act("reset-cover",0); }
+                            }
+
+                            ActionButton {
+                                primary: true;
+                                label: @tr("保存");
+                                activated => { Phone.act("save-edit",0); }
+                            }
+                        }
+                    }
+                }
+
+                if Phone.page == 14 && Phone.pick-folders:HorizontalLayout {
+                    height: Theme.sp-8;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
+                    cross-axis-alignment: center;
+
+                    Label {
+                        text: @tr("已选 {} 个文件夹",Phone.picked);
+                        horizontal-stretch: 1;
+                        font-size: Theme.fs-secondary;
+                    }
+
+                    ActionButton {
+                        primary: true;
+                        enabled: Phone.picked > 0;
+                        label: Phone.locator;
+                        activated => { Phone.act("add-picked",0); }
+                    }
+                }
+                if Phone.has-current && Phone.page != 14 && Phone.page != 16:Rectangle {
+                    height: Theme.sp-8;
+
+                    Rectangle {
+                        y: 0px;
+                        height: 2px;
+                        background: Theme.rule;
+
+                        Rectangle {
+                            x: 0px;
+                            width: parent.width * Phone.mini-fraction;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: @tr("正在播放");
+                        clicked => { Phone.act("full",0); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: Theme.sp-4;
+                        padding-right: Theme.sp-2;
+                        spacing: Theme.sp-2;
+                        cross-axis-alignment: center;
+
+                        Art {
+                            item: Phone.current;
+                            width: 44px;
+                            height: self.width;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+
+                            Label {
+                                text: Phone.current.title;
+                                min-width: 0px;
+                                font-weight: Theme.fw-strong;
+                            }
+
+                            Label {
+                                text: Phone.current.detail;
+                                min-width: 0px;
+                                color: Theme.muted;
+                                font-size: Theme.fs-secondary;
+                            }
+                        }
+
+                        Icon {
+                            enabled: !Phone.loading;
+                            icon: Phone.playing ? @image-url("../shared/icons/pause.svg") : @image-url("../shared/icons/play.svg");
+                            label: Phone.playing ? @tr("暂停") : @tr("播放");
+                            activated => { Phone.act("toggle",0); }
+                        }
+
+                        Icon {
+                            icon: @image-url("../shared/icons/skip-forward.svg");
+                            label: @tr("下一首");
+                            activated => { Phone.act("next",0); }
+                        }
+                    }
+                }
+                if Phone.page != 14 && Phone.page != 16:HorizontalLayout {
+                    height: Theme.sp-8;
+                    for name[i] in [@tr("音乐库"), @tr("搜索"), @tr("歌单")]: Rectangle {
+                        Rectangle {
+                            y: Theme.sp-1;
+                            width: 56px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: Phone.tab == i ? Theme.selected : transparent;
+
+                            Image {
+                                width: Theme.sp-5;
+                                height: self.width;
+                                colorize: Phone.tab == i ? Theme.accent-text : Theme.muted;
+                                source: i == 0 ? @image-url("../shared/icons/music.svg") : i == 1 ? @image-url("../shared/icons/search.svg") : @image-url("../shared/icons/list-music.svg");
+                            }
+                        }
+
+                        Label {
+                            y: 36px;
+                            height: 22px;
+                            width: parent.width;
+                            horizontal-alignment: center;
+                            text: name;
+                            font-size: Theme.fs-caption;
+                            color: Phone.tab == i ? Theme.ink : Theme.muted;
+                        }
+
+                        TouchArea {
+                            accessible-role: tab;
+                            accessible-label: name;
+                            clicked => { Phone.act("tab",i); }
+                        }
+                    }
+                }
+            }
+
+            player-panel := Rectangle {
+                x: 0px;
+                private property <float> expansion: Phone.full ? 1 : 0;
+                y: (1 - expansion) * surface.height;
+                width: surface.width;
+                height: surface.height;
+                animate expansion {
+                    duration: Phone.full ? Theme.dur-emph : Theme.dur-slow;
+                    easing: ease-in-out;
+                }
+                if Phone.full || player-panel.expansion > 0:FullPlayer { }
+            }
+
+            if Phone.queue-open:Rectangle {
+                background: Theme.scrim;
+
+                TouchArea {
+                    clicked => { Phone.act("back",0); }
+                }
+
+                VerticalLayout {
+                    x: 0px;
+                    y: parent.height * 0.30;
+                    width: parent.width;
+                    height: parent.height * 0.70;
+                    padding-top: Theme.sp-3;
+
+                    Rectangle {
+                        background: Theme.surface;
+                        border-radius: Theme.r-lg;
+
+                        VerticalLayout {
+                            HorizontalLayout {
+                                padding-left: Theme.sp-4;
+                                height: 56px;
+                                cross-axis-alignment: center;
+
+                                Label {
+                                    text: @tr("播放队列 · {} 首",Phone.queue.length);
+                                    horizontal-stretch: 1;
+                                    font-weight: Theme.fw-strong;
+                                }
+
+                                ActionButton {
+                                    label: @tr("清空");
+                                    activated => { Phone.act("clear-queue",0); }
+                                }
+                            }
+
+                            ListView {
+                                horizontal-scrollbar-policy: always-off;
+                                for row in Phone.queue: Entry {
+                                    item: row;
+                                    queue-line: true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if Phone.sheet != "":Rectangle {
+                background: Theme.scrim;
+
+                TouchArea {
+                    clicked => { Phone.act("back",0); }
+                }
+
+                Rectangle {
+                    x: 0px;
+                    y: parent.height - self.height;
+                    width: parent.width;
+                    height: min(parent.height * 0.86,56px + Phone.options.length * Theme.sp-7);
+                    background: Theme.surface;
+                    border-radius: Theme.r-lg;
+
+                    VerticalLayout {
+                        Label {
+                            height: 56px;
+                            text: Phone.sheet;
+                            horizontal-alignment: center;
+                            font-weight: Theme.fw-strong;
+                        }
+
+                        ListView {
+                            horizontal-scrollbar-policy: always-off;
+                            for row[i] in Phone.options: Rectangle {
+                                height: Theme.sp-7;
+
+                                Label {
+                                    x: Theme.sp-5;
+                                    width: parent.width - 2 * self.x;
+                                    text: row.title;
+                                    color: row.kind == "danger" ? Theme.danger : Theme.ink;
+                                }
+
+                                TouchArea {
+                                    accessible-role: button;
+                                    accessible-label: row.title;
+                                    clicked => { Phone.act("option",i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if Phone.dialog != "":Rectangle {
+                background: Theme.scrim;
+
+                TouchArea { }
+
+                Rectangle {
+                    width: min(360px,parent.width - 2 * Theme.sp-4);
+                    height: min(parent.height,body.preferred-height + 2 * Theme.sp-4);
+                    background: Theme.surface;
+                    border-radius: Theme.r-lg;
+
+                    body := VerticalLayout {
+                        padding: Theme.sp-4;
+                        spacing: Theme.sp-3;
+
+                        Label {
+                            text: Phone.dialog;
+                            font-size: Theme.fs-title;
+                            font-weight: Theme.fw-strong;
+                        }
+
+                        if Phone.detail != "":Label {
+                            text: Phone.detail;
+                            wrap: word-wrap;
+                            font-size: Theme.fs-secondary;
+                            color: Theme.muted;
+                        }
+                        if Phone.dialog == @tr("新建歌单") || Phone.dialog == @tr("重命名歌单"):Rectangle {
+                            height: Theme.field-height;
+                            background: Theme.paper;
+
+                            TextInput {
+                                x: Theme.sp-2;
+                                width: parent.width - 2 * self.x;
+                                text <=> Phone.input;
+                                single-line: true;
+                                font-size: Theme.fs-body;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                accepted => { Phone.act("confirm",0); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.sp-2;
+
+                            ActionButton {
+                                label: @tr("取消");
+                                activated => { Phone.act("back",0); }
+                            }
+
+                            ActionButton {
+                                primary: true;
+                                label: @tr("确定");
+                                activated => { Phone.act("confirm",0); }
+                            }
+                        }
+                    }
+                }
+            }
+            if Phone.note != "":Rectangle {
+                x: Theme.sp-4;
+                y: parent.height - self.height - (Phone.full || Phone.page == 14 ? Theme.sp-3 : Theme.sp-8);
+                width: parent.width - 2 * self.x;
+                height: Theme.sp-7;
+                background: Theme.inverse-bg;
+                border-radius: Theme.r-md;
+
+                HorizontalLayout {
+                    padding-left: Theme.sp-3;
+                    padding-right: Theme.sp-3;
+
+                    Label {
+                        text: Phone.note;
+                        color: Theme.inverse-fg;
+                        font-size: Theme.fs-secondary;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                    }
+
+                    if Phone.undoable:ActionButton {
+                        label: @tr("撤销");
+                        activated => { Phone.act("undo",0); }
+                    }
+                }
+            }
+        }
+    }
+}
