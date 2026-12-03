@@ -40,18 +40,22 @@ Git 保留阶段报告、测试夹具、各阶段代表截图和 Android 模拟�
 
 ## Android
 
-安装包位于 `target/Weiwan-M2-android.apk`，支持 Android 8.0（API 26）及以上，包含 arm64-v8a 与 x86_64。可以将 APK 复制到手机后点开安装，也可以在已连接的测试设备上运行 `adb -s <设备序列号> install -r target/Weiwan-M2-android.apk`。
+手机安装 `target/Weiwan-M2-android.apk`，适用于 Android 8.0（API 26）及以上的 arm64 手机。可以复制到手机后点开，也可以通过 `adb -s <设备序列号> install -r target/Weiwan-M2-android.apk` 安装。在 x86_64 模拟器上使用 `target/Weiwan-M2-android-acceptance.apk`，这个验收包同时包含 arm64-v8a 和 x86_64。
 
 首次启动后点“授予文件访问权限”。Android 11 及以上会打开系统的“所有文件访问权限”设置，Android 8–10 使用系统存储权限弹框。回到未完，点“选择音乐文件夹”，勾选一个或多个目录，再点“添加并扫描”。选择器会推荐已存在的 `Music` 和 `音乐`。进入“设置”可增删目录、重新扫描，或导出歌单和 JSON 备份。
 
 底部“音乐库”“搜索”“歌单”各自保留浏览位置。点歌曲播放，点迷你播放器展开封面、歌词和队列。移到后台或划掉应用界面后，可继续从系统媒体卡或耳机媒体键控制播放。
 
-在仓库根目录使用 PowerShell 7 构建。需要 JDK、Android SDK 36、Build Tools 36.0.0、NDK 30.0.14904198，并设置 `ANDROID_HOME`。脚本会编译两个 ABI，使用本机 Android 开发签名，核验 APK 后复制到 `target/`。
+在仓库根目录使用 PowerShell 7 构建。需要 JDK、Android SDK 36、Build Tools 36.0.0、NDK 30.0.14904198，并设置 `ANDROID_HOME`。脚本会使用本机 Android 开发签名，核对签名与包内架构后写入 `target/`。
 
 ```powershell
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
 ./tools/package-android.ps1
+
+# 双架构验收包
+rustup target add x86_64-linux-android
+./tools/package-android.ps1 -Acceptance
 ```
 
 设备、格式、后台播放和截图见 [Android M2 验收记录](docs/decisions/android-m2.md)。

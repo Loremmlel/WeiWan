@@ -5,11 +5,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use rand::seq::IteratorRandom;
-use slint::{ComponentHandle, Model, Timer};
+use slint::{ComponentHandle, Model};
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 use uuid::Uuid;
 use weiwan_library::tags::{self, FileStatus};
@@ -805,14 +804,6 @@ impl View {
         }
         self.present();
         self.restore_scroll();
-        if self.loc().page == 13 {
-            let weak = self.ui.clone();
-            Timer::single_shot(Duration::ZERO, move || {
-                if let Some(u) = weak.upgrade() {
-                    u.invoke_focus_search();
-                }
-            });
-        }
     }
     fn play(&self, ids: &[Uuid], at: usize, shuffle: bool) -> Result<()> {
         let mut rt = state();

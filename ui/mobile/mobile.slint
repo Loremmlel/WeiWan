@@ -144,7 +144,7 @@ component Entry inherits Rectangle {
 
     HorizontalLayout {
         padding-left: Theme.sp-4;
-        padding-right: Theme.sp-2;
+        padding-right: Theme.sp-4;
         spacing: Theme.sp-3;
         cross-axis-alignment: center;
         if root.item.kind == "song" || root.item.kind == "album" || root.item.kind == "playlist" || root.queue-line:Art {
@@ -336,6 +336,7 @@ component FullPlayer inherits Rectangle {
     VerticalLayout {
         padding-left: Theme.sp-5;
         padding-right: Theme.sp-5;
+        padding-top: Theme.sp-2;
         padding-bottom: Theme.sp-4;
         spacing: Theme.sp-2;
 
@@ -574,11 +575,8 @@ export component MobileWindow inherits Window {
     private property <bool> has-navigation: Phone.page != 14 && Phone.page != 16;
     private property <bool> has-mini-player: has-navigation && Phone.has-current;
     private property <int> focus-layer: Phone.dialog != "" ? -4 : Phone.sheet != "" ? -3 : Phone.queue-open ? -2 : Phone.full ? -1 : Phone.page;
-    changed focus-layer => {
-        if root.focus-layer == 13 { search.focus(); } else { keys.focus(); }
-    }
-    out property <int> columns:root.width >= 600px ? 3 : 2;
-    public function focus-search() { if root.focus-layer == 13 { search.focus(); } }
+    changed focus-layer => { keys.focus(); }
+    out property <int> columns: surface.width >= 600px ? 3 : 2;
     public function top() { list.content-y = 0px; }
     public function scroll-at() -> length { return list.content-y; }
     public function restore-scroll(p: length) { list.content-y = p; }
@@ -590,14 +588,17 @@ export component MobileWindow inherits Window {
         surface := Rectangle {
             x: root.safe-area-insets.left;
             y: root.safe-area-insets.top;
-            width: root.width - self.x - root.safe-area-insets.right;
-            height: root.height - self.y - max(root.safe-area-insets.bottom,root.virtual-keyboard-size.height);
+            width: max(0px, root.width - self.x - root.safe-area-insets.right);
+            height: max(0px, root.height - self.y - max(root.safe-area-insets.bottom,root.virtual-keyboard-size.height));
+            clip: true;
 
             VerticalLayout {
+                padding-top: Theme.sp-2;
+                padding-bottom: Theme.sp-2;
                 HorizontalLayout {
                     height: 56px;
                     padding-left: Theme.sp-4;
-                    padding-right: Theme.sp-2;
+                    padding-right: Theme.sp-4;
                     cross-axis-alignment: center;
                     if Phone.page == 8 || (Phone.page >= 9 && Phone.page != 13):Icon {
                         icon: Phone.page == 14 ? @image-url("../shared/icons/x.svg") : @image-url("../shared/icons/arrow-left.svg");
@@ -631,6 +632,8 @@ export component MobileWindow inherits Window {
 
                 if Phone.page < 5:HorizontalLayout {
                     height: Theme.sp-7;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
                     for name[i] in [@tr("歌曲"), @tr("专辑"), @tr("歌手"), @tr("文件夹")]: Rectangle {
                         private property <bool> selected:Phone.page == (i < 2 ? i : i + 1);
 
@@ -655,15 +658,20 @@ export component MobileWindow inherits Window {
                         }
                     }
                 }
-                search := SearchField {
-                    visible: Phone.page == 13;
-                    height: self.visible ? Theme.field-height : 0px;
-                    query <=> Phone.query;
-                    edited(q) => { Phone.act("search",0); }
+                if Phone.page == 13:HorizontalLayout {
+                    height: Theme.field-height;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
+
+                    SearchField {
+                        query <=> Phone.query;
+                        edited(q) => { Phone.act("search",0); }
+                    }
                 }
 
                 if (Phone.denied || Phone.problem != "") && Phone.page < 5:HorizontalLayout {
                     padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
                     cross-axis-alignment: center;
 
                     Label {
@@ -681,6 +689,7 @@ export component MobileWindow inherits Window {
                 }
                 if Phone.scanning && (Phone.page < 5 || Phone.page == 8):HorizontalLayout {
                     padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
                     cross-axis-alignment: center;
 
                     Label {
@@ -731,7 +740,7 @@ export component MobileWindow inherits Window {
                 if Phone.page < 4 && Phone.has-roots && Phone.permitted:HorizontalLayout {
                     height: Theme.sp-7;
                     padding-left: Theme.sp-4;
-                    padding-right: Theme.sp-3;
+                    padding-right: Theme.sp-4;
                     alignment: space-between;
 
                     ActionButton {
@@ -958,7 +967,7 @@ export component MobileWindow inherits Window {
 
                     HorizontalLayout {
                         padding-left: Theme.sp-4;
-                        padding-right: Theme.sp-2;
+                        padding-right: Theme.sp-4;
                         spacing: Theme.sp-2;
                         cross-axis-alignment: center;
 
@@ -1002,6 +1011,8 @@ export component MobileWindow inherits Window {
                 }
                 if root.has-navigation:HorizontalLayout {
                     height: Theme.sp-8;
+                    padding-left: Theme.sp-4;
+                    padding-right: Theme.sp-4;
                     for name[i] in [@tr("音乐库"), @tr("搜索"), @tr("歌单")]: Rectangle {
                         Rectangle {
                             y: Theme.sp-1;
@@ -1069,8 +1080,10 @@ export component MobileWindow inherits Window {
                         border-radius: Theme.r-lg;
 
                         VerticalLayout {
+                            padding-bottom: Theme.sp-2;
                             HorizontalLayout {
                                 padding-left: Theme.sp-4;
+                                padding-right: Theme.sp-4;
                                 height: 56px;
                                 cross-axis-alignment: center;
 
@@ -1109,11 +1122,12 @@ export component MobileWindow inherits Window {
                     x: 0px;
                     y: parent.height - self.height;
                     width: parent.width;
-                    height: min(parent.height * 0.86,56px + Phone.options.length * Theme.sp-7);
+                    height: min(parent.height * 0.86,56px + Phone.options.length * Theme.sp-7 + Theme.sp-2);
                     background: Theme.surface;
                     border-radius: Theme.r-lg;
 
                     VerticalLayout {
+                        padding-bottom: Theme.sp-2;
                         Label {
                             height: 56px;
                             text: Phone.sheet;
@@ -1149,7 +1163,7 @@ export component MobileWindow inherits Window {
                 TouchArea { }
 
                 Rectangle {
-                    width: min(360px,parent.width - 2 * Theme.sp-4);
+                    width: min(360px,parent.width - 2 * Theme.sp-5);
                     height: min(parent.height,body.preferred-height + 2 * Theme.sp-4);
                     background: Theme.surface;
                     border-radius: Theme.r-lg;
@@ -1205,7 +1219,7 @@ export component MobileWindow inherits Window {
             if Phone.note != "":Rectangle {
                 x: Theme.sp-4;
                 y: parent.height - self.height - (Phone.full || !root.has-navigation ? Theme.sp-3 :
-                    Theme.sp-2 + Theme.sp-8 + (root.has-mini-player ? Theme.sp-8 : 0px));
+                    2 * Theme.sp-2 + Theme.sp-8 + (root.has-mini-player ? Theme.sp-8 : 0px));
                 width: parent.width - 2 * self.x;
                 height: Theme.sp-7;
                 background: Theme.inverse-bg;

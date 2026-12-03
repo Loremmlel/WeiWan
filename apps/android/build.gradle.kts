@@ -18,8 +18,14 @@ android {
         ndk.abiFilters.addAll(abis)
     }
     ndkVersion = "30.0.14904198"
-    // Personal sideload builds use the developer's local Android signing identity.
-    buildTypes["release"].signingConfig = signingConfigs["debug"]
+    packaging.jniLibs.useLegacyPackaging = true
+    buildTypes.named("release") {
+        // Personal sideload builds use the developer's local Android signing identity.
+        signingConfig = signingConfigs["debug"]
+        isMinifyEnabled = true
+        isShrinkResources = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+    }
     sourceSets["main"].jniLibs.directories.add(jniOutput.get().asFile.absolutePath)
     sourceSets["main"].assets.directories.add(layout.buildDirectory.dir("generated/notices").get().asFile.absolutePath)
 }

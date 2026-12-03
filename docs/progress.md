@@ -2,7 +2,7 @@
 
 ## M2 · Android 可用版 0.3.0
 
-Android 安装包为 `target/Weiwan-M2-android.apk`，支持 API 26 及以上的 arm64-v8a 和 x86_64。手机界面已接入实际曲库、播放队列、收藏、最近播放和歌单。封面、歌词、元数据修正、M3U8 及 JSON 备份与 Windows 共用业务实现。[安装和构建](../README.md#android)
+手机安装包 `target/Weiwan-M2-android.apk` 只含 arm64-v8a，另有同时支持 arm64-v8a 和 x86_64 的验收包。两者均支持 API 26 及以上。手机界面已接入实际曲库、播放队列、收藏、最近播放和歌单。封面、歌词、元数据修正、M3U8 及 JSON 备份与 Windows 共用业务实现。[安装和构建](../README.md#android)
 
 | 验收项 | 结果 |
 | --- | --- |
@@ -20,7 +20,7 @@ Windows 继续使用 `E:\音乐`。实体耳机、蓝牙实际断连、系统后
 
 ## M1 · Windows 可用版 0.2.0
 
-Windows x64 便携包为 13.15 MiB，位于 `target/Weiwan-M1-windows-x64.zip`，解压后从 `Weiwan.exe` 启动。首次扫描采用 `E:\音乐`。应用支持歌曲、专辑、歌手、文件夹、收藏、最近播放、歌单浏览和全局搜索。运行命令及便携数据目录见仓库说明。[运行说明](../README.md#windows)
+Windows x64 便携包为 12.69 MiB，位于 `target/Weiwan-M1-windows-x64.zip`，解压后从 `Weiwan.exe` 启动。首次扫描采用 `E:\音乐`。应用支持歌曲、专辑、歌手、文件夹、收藏、最近播放、歌单浏览和全局搜索。运行命令及便携数据目录见仓库说明。[运行说明](../README.md#windows)
 
 | 场景 | 验收记录 |
 | --- | --- |

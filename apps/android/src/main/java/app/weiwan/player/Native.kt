@@ -1,5 +1,12 @@
 package app.weiwan.player
 
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.text.TextRunShaper
+import android.os.Build
+import java.util.Locale
+import org.json.JSONArray
+
 internal object Native {
     init {
         System.loadLibrary("weiwan_android")
@@ -11,6 +18,25 @@ internal object Native {
     // Rust publishes catalog changes on the database thread, including while the UI is absent.
     fun catalogChanged() {
         main.post { onCatalogChanged?.invoke() }
+    }
+
+    // Ask the system shaper which faces actually draw simplified Chinese on this device.
+    fun hanFonts(): String {
+        if (Build.VERSION.SDK_INT < 31) return "[]"
+        val sample = "音乐库专辑文件夹访问权限扫描歌曲歌词播放队列还没有读取这些"
+        val paint = Paint().apply { textLocale = Locale.SIMPLIFIED_CHINESE }
+        val faces = linkedSetOf<Pair<String, Int>>()
+        for (weight in intArrayOf(400, 600)) {
+            paint.typeface = Typeface.create(Typeface.SANS_SERIF, weight, false)
+            val run =
+                TextRunShaper.shapeTextRun(sample, 0, sample.length, 0, sample.length, 0f, 0f, false, paint)
+            for (i in 0 until run.glyphCount()) {
+                if (run.getGlyphId(i) == 0) continue
+                val font = run.getFont(i)
+                font.file?.let { faces.add(it.absolutePath to font.ttcIndex) }
+            }
+        }
+        return JSONArray(faces.map { (path, index) -> JSONArray().put(path).put(index) }).toString()
     }
 
     private val codecs by lazy {

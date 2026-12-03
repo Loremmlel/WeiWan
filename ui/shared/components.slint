@@ -82,6 +82,7 @@ export component SearchField inherits Rectangle {
     background: Theme.surface; border-radius: Theme.mobile ? Theme.r-md : Theme.r-sm;
     border-width: editor.has-focus ? Theme.focus-ring : Theme.hairline;
     border-color: editor.has-focus ? Theme.accent-text : Theme.rule-strong;
+    if Theme.mobile: TouchArea { clicked => { editor.focus(); } }
     HorizontalLayout {
         padding-left: Theme.field-padding; padding-right: Theme.field-padding; spacing: Theme.sp-2;
         Image { width: Theme.sp-4; source: @image-url("icons/search.svg"); colorize: Theme.muted; }

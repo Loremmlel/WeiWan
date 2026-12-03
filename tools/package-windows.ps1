@@ -75,8 +75,12 @@ try {
     try {
         $bundle = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
         try {
+            $compression = [IO.Compression.CompressionLevel]::Optimal
+            if ([Enum]::IsDefined([IO.Compression.CompressionLevel], 'SmallestSize')) {
+                $compression = [IO.Compression.CompressionLevel]::SmallestSize
+            }
             foreach ($name in ($parts | Sort-Object)) {
-                $entry = $bundle.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
+                $entry = $bundle.CreateEntry($name, $compression)
                 $stream = $entry.Open()
                 try {
                     $src = [IO.File]::OpenRead((Join-Path $output $name))

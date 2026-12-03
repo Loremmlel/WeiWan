@@ -1,5 +1,6 @@
 #![cfg(target_os = "android")]
 mod actions;
+mod fonts;
 mod logic;
 mod runtime;
 mod scanner;
@@ -296,31 +297,6 @@ fn dispatch(app: &AndroidApp, name: &str, value: i64) -> jni::errors::Result<()>
     })
 }
 
-fn configure_system_cjk_fallbacks() {
-    use slint::fontique_012::{
-        fontique::{GenericFamily, Script},
-        shared_collection,
-    };
-
-    // Older Android fonts.xml entries name a TTC file and index, without the
-    // postScriptName fontique uses to connect those faces to fallback scripts.
-    let mut collection = shared_collection();
-    let default_sans = collection.generic_families(GenericFamily::SansSerif).next();
-    for (script, name) in [
-        (*b"Hani", "Noto Sans CJK SC"),
-        (*b"Hira", "Noto Sans CJK JP"),
-        (*b"Kana", "Noto Sans CJK JP"),
-    ] {
-        let script = Script::from_bytes(script);
-        let existing = collection.fallback_families(script).next();
-        if (existing.is_none() || existing == default_sans)
-            && let Some(face) = collection.family_id(name)
-        {
-            collection.set_fallbacks(script, std::iter::once(face));
-        }
-    }
-}
-
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     if !available() {
@@ -371,7 +347,7 @@ fn android_main(app: AndroidApp) {
     {
         return;
     }
-    configure_system_cjk_fallbacks();
+    fonts::configure();
     let Ok(ui) = MobileWindow::new() else { return };
     ui.global::<Theme>().set_mobile(true);
     let view = view::View::bind(&ui, app);

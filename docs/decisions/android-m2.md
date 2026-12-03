@@ -1,6 +1,15 @@
 # Android M2 可用版 0.3.0
 
-M2 将手机界面接入与 Windows 共用的本地曲库、浏览、队列、备份和封面缓存。复审后的交付包 `target/Weiwan-M2-android.apk` 为 47.06 MiB（49,348,278 字节），应用 ID 为 `app.weiwan.player`。最低 API 26，目标 API 35，同时包含 arm64-v8a 和 x86_64。Release 由本机开发密钥签名，安装和构建方法见 [README](../../README.md#android)。
+M2 将手机界面接入与 Windows 共用的本地曲库、浏览、队列、备份和封面缓存。应用 ID 为 `app.weiwan.player`，最低 API 26，目标 API 35。两个 Release 包均由本机开发密钥签名。[安装和构建](../../README.md#android)
+
+| 用途 | `target/` 下的安装包 | 原生架构 | 签名后大小 |
+| --- | --- | --- | --- |
+| 手机安装 | `Weiwan-M2-android.apk` | arm64-v8a | 11.09 MiB（11,626,400 字节） |
+| 测试验收 | `Weiwan-M2-android-acceptance.apk` | arm64-v8a、x86_64 | 21.47 MiB（22,514,577 字节） |
+
+原双架构包为 47.20 MiB，两份未压缩的原生库占 43.39 MiB。现在 APK 压缩原生库，R8 移除未使用的字节码和资源，`classes.dex` 在包内从 3.25 MiB 降到 0.71 MiB。安装时 Android 会解压设备使用的原生库，arm64 库展开后为 21.05 MiB。[Android 原生库压缩说明](https://developer.android.com/guide/practices/page-sizes)
+
+两个成品均通过 APK v2 签名和架构检查。已从手机包的 DEX 核对 Rust 按名称调用的字体、解码、曲库通知和 Activity 命令入口。此次 Android 14 播放短测的 ADB 输出回读在 166 秒时超时，精简版的播放结果待补验。
 
 ## 曲库、权限与系统播放
 
@@ -43,6 +52,12 @@ Android 10 的旧 ADB `media dispatch` 命令发送空包名，触发 Media3 的
 - 在歌单弹窗输入名称后保存，立即打开新歌单菜单即可导出。系统文件选择器写出了有效的空 M3U8，系统返回键回到歌单列表。移除曲目时，提示条位于迷你播放器上方，点“撤销”后曲数由 7 恢复为 8。[撤销实测截图](../screenshots/m2/android-api34-snackbar-undo.png)
 - 对 Release 的原生库使用无法打开的数据库路径，六个媒体及文档 JNI 入口均安全返回。独立扫描线程的回归测试验证了暂停期间收藏与播放位置可落盘，恢复扫描后仍保留同一曲目 ID 和平台解码探测结果。
 
+### 中文显示、安全区与搜索
+
+Android 12 及以上使用系统文字排版接口取得简体中文实际使用的字体文件和 TTC 字体索引，供 Slint 绘制标题、正文及输入文字。APK 沿用设备字库。[Android 文字排版接口](https://developer.android.com/reference/android/graphics/text/TextRunShaper)
+
+Android 14 模拟器开启高开孔和手势导航，在 1080 × 2400、420 dpi 下回读到状态栏下沿 128 px、手势区上沿 2337 px。首次使用页的“音乐库”“专辑”“文件夹”和授权说明均能完整显示。搜索页初入时键盘收起，点击输入框后弹出。输入 `weiwan` 后按系统返回键收起键盘，切到音乐库再回来，查询仍在，键盘保持收起。整项含冷启动和截图回读共 130 秒。[音乐库实测图](../screenshots/m2/android-api34-library-safe-area.png) · [返回搜索页实测图](../screenshots/m2/android-api34-search-idle.png)
+
 ## 音频样本
 
 | 样本 | 设备及结果 |
@@ -56,7 +71,7 @@ Android 10 的旧 ADB `media dispatch` 命令发送空包名，触发 Media3 的
 在 PowerShell 7 的仓库根目录运行。日常选一台 Android 14 或 16 模拟器。先播放本地曲目并息屏，脚本默认观察 1 分钟，再唤醒、暂停并回读实际进度。`-Minutes` 接受 1–3，选择 3 时会为回读预留时间。包括 ADB 等待在内，整项最多 180 秒。
 
 ```powershell
-./tools/package-android.ps1
+./tools/package-android.ps1 -Acceptance
 ./apps/android/gradlew.bat -p apps/android testDebugUnitTest -x buildRust
 cargo test --locked --manifest-path crates/weiwan-android/Cargo.toml
 cargo test --locked --release --workspace
