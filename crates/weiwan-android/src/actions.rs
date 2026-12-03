@@ -115,11 +115,7 @@ impl View {
                 }
                 rt.changed();
             }
-            "cancel-scan" => {
-                if let Some(s) = &state().scan {
-                    s.cancel();
-                }
-            }
+            "cancel-scan" => runtime::cancel_scan(),
             "folders" | "exclude" | "relocate" | "import-list" => {
                 if !state().permitted {
                     self.action("grant", 0);
@@ -157,7 +153,9 @@ impl View {
                         .take(i.max(0) as usize)
                         .collect::<PathBuf>(),
                 );
-                if loc.page == 14 {
+                if next == dir {
+                    return Ok(());
+                } else if loc.page == 14 {
                     self.folder.replace(next);
                     self.present();
                 } else if next == base {
@@ -795,10 +793,6 @@ impl View {
                 }
             }
             "confirm" => self.confirm_action()?,
-            "resync" => {
-                let v = state().version;
-                self.call("keep", v as i64);
-            }
             _ => {}
         }
         Ok(())
@@ -966,15 +960,9 @@ impl View {
             Target::File(path) => {
                 if self.picker.borrow().as_str() == "relocate" {
                     let id = self.selected_record()?.id;
-                    runtime::edit(move |db| {
-                        if let Some(old) = db.relocate(id, &path)? {
-                            let mut rt = state();
-                            rt.snapshot.queue.replace_track(old, id);
-                            let ms = rt.position();
-                            rt.queue_changed(ms);
-                            rt.ui_event = Some("resync".into());
-                        }
-                        Ok(())
+                    runtime::work(move |db| {
+                        let previous = db.relocate(id, &path)?;
+                        runtime::reload_with_remap(db, previous.map(|old| (old, id)))
                     });
                 } else {
                     let storage = state().storage.clone();
@@ -1081,8 +1069,12 @@ impl View {
                     tracks,
                 };
                 let loc = route(11, list.id.to_string(), list.name.clone());
-                runtime::edit(move |db| db.save_playlist(&list));
-                self.open(loc);
+                runtime::work(move |db| {
+                    db.save_playlist(&list)?;
+                    runtime::reload(db)?;
+                    state().post_ui(runtime::UiEvent::Open(loc));
+                    Ok(())
+                });
             }
             Some(Confirm::Rename(id)) => {
                 let new = name.clone();
@@ -1131,7 +1123,12 @@ impl View {
             if from as usize >= q.items().len() || (from as usize) < first {
                 return Ok(());
             }
-            let to = (from + delta).clamp(first as i32, q.items().len() as i32 - 1) as usize;
+            let to = from
+                .saturating_add(delta)
+                .clamp(first as i32, q.items().len() as i32 - 1) as usize;
+            if from as usize == to {
+                return Ok(());
+            }
             q.move_item(from as usize, to);
             let ms = rt.position();
             rt.queue_changed(ms);
@@ -1368,11 +1365,12 @@ impl View {
                     log
                 }
             };
-            let destination = dir.parent().context("缺少缓存目录")?.join("cache/exchange");
-            std::fs::write(destination, bytes)?;
-            let mut rt = state();
-            rt.ui_event = Some(kind.replacen("write", "launch", 1));
-            rt.changed();
+            let cache = dir.parent().context("缺少缓存目录")?.join("cache");
+            std::fs::create_dir_all(&cache)?;
+            std::fs::write(cache.join("exchange"), bytes)?;
+            state().post_ui(runtime::UiEvent::Action(
+                kind.replacen("write", "launch", 1),
+            ));
             Ok(())
         });
         Ok(())
@@ -1412,8 +1410,7 @@ impl View {
                         let backup = Backup::parse(&std::fs::read(&path)?)?;
                         let mut rt = state();
                         rt.backup = Some(backup);
-                        rt.ui_event = Some("backup-ready".into());
-                        rt.changed();
+                        rt.post_ui(runtime::UiEvent::Action("backup-ready".into()));
                     }
                     "read-lyrics" => {
                         let id = id.context("未选择歌曲")?;

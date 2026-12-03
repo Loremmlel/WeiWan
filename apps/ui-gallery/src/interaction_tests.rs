@@ -190,4 +190,28 @@ fn slider_gestures_list_focus_and_volume_popup() {
     click(window, 77., 172.);
     click(window, 291., 748.);
     assert_eq!(*actions.borrow(), ["check", "row", "add-picked"]);
+
+    let phone = mobile.global::<Phone>();
+    phone.set_page(13);
+    slint::platform::update_timers_and_animations();
+    mobile.invoke_focus_search();
+    key(window, "夜");
+    assert_eq!(phone.get_query(), "夜");
+    phone.set_page(8);
+    slint::platform::update_timers_and_animations();
+    actions.borrow_mut().clear();
+    key(window, slint::platform::Key::Back);
+    assert_eq!(*actions.borrow(), ["back"]);
+
+    phone.set_dialog("新建歌单".into());
+    slint::platform::update_timers_and_animations();
+    window.take_snapshot().unwrap();
+    click(window, 120., 384.);
+    key(window, "A");
+    assert_eq!(phone.get_input(), "A");
+    phone.set_dialog("".into());
+    slint::platform::update_timers_and_animations();
+    actions.borrow_mut().clear();
+    key(window, slint::platform::Key::Back);
+    assert_eq!(*actions.borrow(), ["back"]);
 }

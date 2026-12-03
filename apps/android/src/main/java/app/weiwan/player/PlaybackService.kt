@@ -35,6 +35,8 @@ class PlaybackService : MediaSessionService() {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var request = 0
+    private var refreshing = false
+    private var catalogDirty = false
     private var closed = false
     private var mirror: Mirror? = null
     private var failures = 0
@@ -148,20 +150,25 @@ class PlaybackService : MediaSessionService() {
 
                 override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
 
+                override fun play() {
+                    failures = 0
+                    super.play()
+                }
+
                 override fun seekToNext() {
-                    step(1)
+                    manualStep(1)
                 }
 
                 override fun seekToNextMediaItem() {
-                    step(1)
+                    manualStep(1)
                 }
 
                 override fun seekToPrevious() {
-                    step(-1)
+                    manualStep(-1)
                 }
 
                 override fun seekToPreviousMediaItem() {
-                    step(-1)
+                    manualStep(-1)
                 }
             }
         val reopen =
@@ -176,6 +183,10 @@ class PlaybackService : MediaSessionService() {
                 .setSessionActivity(reopen)
                 .setCallback(Commands())
                 .build()
+        Native.onCatalogChanged = {
+            catalogDirty = true
+            refreshCatalogIfReady()
+        }
     }
 
     private fun currentIndex(): Int {
@@ -205,6 +216,11 @@ class PlaybackService : MediaSessionService() {
             discontinuity,
         )
         finishedPrevious = false
+    }
+
+    private fun manualStep(direction: Int) {
+        failures = 0
+        step(direction)
     }
 
     private fun step(dir: Int, automatic: Boolean = false): Boolean {
@@ -260,29 +276,49 @@ class PlaybackService : MediaSessionService() {
             get() = start + items.size
     }
 
+    private fun refreshCatalogIfReady() {
+        if (catalogDirty && !refreshing && !closed && mirror != null) {
+            refresh("catalog", -1)
+        }
+    }
+
     private fun refresh(mode: String, expected: Long, done: (Int) -> Unit = {}) {
-        if (mode == "restore" && (mirror != null || request > 0)) {
+        if (mode == "restore" && (mirror != null || refreshing)) {
             publish()
             done(SessionResult.RESULT_SUCCESS)
             return
         }
         val serial = ++request
+        refreshing = true
+        catalogDirty = false
         worker.execute {
             val next = Native.window(expected, -1)?.let { Mirror(JSONObject(it)) }
             main.post {
+                if (serial == request) refreshing = false
                 if (closed || serial != request || next == null) {
                     if (serial == request) recovering = false
                     done(SessionResult.RESULT_INFO_SKIPPED)
+                    refreshCatalogIfReady()
                     return@post
                 }
                 val local = next.index - next.start
                 val selected = next.items[local]
                 val current = player.currentMediaItem
+                if (mode == "catalog" && mirror?.version == next.version &&
+                    current != null && current.mediaId != selected.mediaId) {
+                    // A transition won the race with the background read. Refresh its window.
+                    publish()
+                    catalogDirty = true
+                    refreshCatalogIfReady()
+                    done(SessionResult.RESULT_INFO_SKIPPED)
+                    return@post
+                }
+                val retainPlayback = mode == "keep" || mode == "catalog"
                 val keep =
-                    mode == "keep" &&
+                    retainPlayback &&
                         selected.mediaId == current?.mediaId &&
                         selected.localConfiguration?.uri == current.localConfiguration?.uri
-                val play = mode == "sync" || (mode == "keep" && player.playWhenReady)
+                val play = mode == "sync" || (retainPlayback && player.playWhenReady)
                 recovering = true
                 mirror = next
                 player.repeatMode =
@@ -300,9 +336,11 @@ class PlaybackService : MediaSessionService() {
                     player.addMediaItems(0, next.items.subList(0, local))
                     player.addMediaItems(next.items.subList(local + 1, next.items.size))
                 } else {
+                    val prepare = play || selected.localConfiguration?.uri?.scheme != "weiwan-unavailable"
                     player.playWhenReady = false
+                    if (!prepare) player.stop()
                     player.setMediaItems(next.items, local, next.position.coerceAtLeast(0))
-                    player.prepare()
+                    if (prepare) player.prepare()
                     player.playWhenReady = play
                 }
                 recovering = false
@@ -311,19 +349,21 @@ class PlaybackService : MediaSessionService() {
                 main.removeCallbacks(tick)
                 if (player.isPlaying) main.postDelayed(tick, sampleInterval())
                 done(SessionResult.RESULT_SUCCESS)
+                refreshCatalogIfReady()
             }
         }
     }
 
     private fun updateArtwork() {
         val m = mirror ?: return
+        val serial = request
         val id = player.currentMediaItem?.mediaId ?: return
         val index = currentIndex()
         worker.execute {
             val art = Native.artwork(m.version, index) ?: return@execute
             main.post {
                 if (
-                    closed || mirror?.version != m.version || player.currentMediaItem?.mediaId != id
+                    closed || request != serial || mirror?.version != m.version || player.currentMediaItem?.mediaId != id
                 )
                     return@post
                 val item = player.currentMediaItem ?: return@post
@@ -415,6 +455,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        Native.onCatalogChanged = null
         closed = true
         main.removeCallbacks(tick)
         publish()

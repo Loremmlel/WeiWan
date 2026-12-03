@@ -13,6 +13,10 @@ test = false
 name = "logic"
 path = "src/logic.rs"
 
+[[test]]
+name = "scanner"
+path = "src/scanner.rs"
+
 [workspace]
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -31,6 +35,12 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 
 [build-dependencies]
 slint-build = "=1.19.1"
+
+[dev-dependencies]
+anyhow = "1"
+tempfile = "3"
+weiwan-library = { path = "../weiwan-library" }
+weiwan-persistence = { path = "../weiwan-persistence" }
 
 [profile.release]
 strip = "debuginfo"

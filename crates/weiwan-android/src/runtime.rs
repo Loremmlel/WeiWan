@@ -1,10 +1,11 @@
+use crate::scanner::{self, ScanControl};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use slint::android::android_activity::AndroidAppWaker;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, OnceLock, mpsc},
+    sync::{Arc, Mutex, OnceLock, mpsc},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -80,31 +81,9 @@ impl Catalog {
     }
 }
 type Job = Box<dyn FnOnce(&mut Store) -> Result<()> + Send>;
-#[derive(Default)]
-pub struct ScanControl {
-    flags: Mutex<(bool, bool)>,
-    wake: Condvar,
-}
-impl ScanControl {
-    pub fn pause(&self) {
-        let mut f = self.flags.lock().unwrap();
-        f.0 = !f.0;
-        self.wake.notify_all();
-    }
-    pub fn paused(&self) -> bool {
-        self.flags.lock().unwrap().0
-    }
-    pub fn cancel(&self) {
-        self.flags.lock().unwrap().1 = true;
-        self.wake.notify_all();
-    }
-    fn proceed(&self) -> bool {
-        let f = self
-            .wake
-            .wait_while(self.flags.lock().unwrap(), |f| f.0 && !f.1)
-            .unwrap();
-        !f.1
-    }
+pub enum UiEvent {
+    Action(String),
+    Open(weiwan_persistence::browse::Location),
 }
 pub struct PlaybackSample {
     pub version: u64,
@@ -129,6 +108,7 @@ pub struct Runtime {
     pub catalog_version: u64,
     pub seek_revision: u64,
     pub scan: Option<Arc<ScanControl>>,
+    scan_again: bool,
     pub visited: usize,
     pub issues: Vec<String>,
     pub permitted: bool,
@@ -153,7 +133,7 @@ pub struct Runtime {
     recorded: bool,
     last_save: Instant,
     saved_version: Option<u64>,
-    pub ui_event: Option<String>,
+    pub ui_events: Vec<UiEvent>,
     pub backup: Option<weiwan_persistence::backup::Backup>,
     pub document: Option<(String, PathBuf)>,
 }
@@ -208,6 +188,7 @@ pub fn initialize(dir: PathBuf, storage: PathBuf) -> Result<()> {
         catalog_version: 0,
         seek_revision: 0,
         scan: None,
+        scan_again: false,
         visited: 0,
         issues: vec![],
         permitted: false,
@@ -231,7 +212,7 @@ pub fn initialize(dir: PathBuf, storage: PathBuf) -> Result<()> {
         last_save: Instant::now(),
         saved_version: Some(version),
         document: None,
-        ui_event: None,
+        ui_events: Vec::new(),
         backup: None,
     };
     if STATE.set(Mutex::new(rt)).is_err() {
@@ -280,12 +261,49 @@ pub fn failure(e: &anyhow::Error) {
     }
 }
 pub fn reload(db: &Store) -> Result<()> {
+    reload_with_remap(db, None)
+}
+pub fn reload_with_remap(db: &Store, remap: Option<(Uuid, Uuid)>) -> Result<()> {
     let cat = Catalog::read(db)?;
     let mut rt = state();
+    let mut remapped = false;
+    if let Some((old, new)) = remap
+        && rt.snapshot.queue.items().iter().any(|q| q.track == old)
+    {
+        rt.snapshot.queue.replace_track(old, new);
+        let ms = rt.position();
+        rt.queue_changed(ms);
+        remapped = true;
+    }
+    let update_media = rt.ready
+        && rt.permitted
+        && (remapped
+            || rt.snapshot.queue.items().iter().any(|q| {
+                match (rt.catalog.record(q.track), cat.record(q.track)) {
+                    (Some(before), Some(after)) => {
+                        let (a, b) = (&before.file, &after.file);
+                        a.path != b.path
+                            || a.title != b.title
+                            || a.artist != b.artist
+                            || a.album != b.album
+                            || a.tags.codec != b.tags.codec
+                            || a.tags.status != b.tags.status
+                            || a.cover != b.cover
+                            || a.tags.cover_override != b.tags.cover_override
+                            || before.art_revision != after.art_revision
+                    }
+                    (None, None) => false,
+                    _ => true,
+                }
+            }));
     rt.catalog = Arc::new(cat);
     rt.ready = true;
     rt.catalog_version += 1;
     rt.changed();
+    drop(rt);
+    if update_media {
+        crate::notify_catalog_changed();
+    }
     Ok(())
 }
 pub fn work(f: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
@@ -298,6 +316,10 @@ pub fn edit(f: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
     })
 }
 impl Runtime {
+    pub fn post_ui(&mut self, event: UiEvent) {
+        self.ui_events.push(event);
+        self.changed();
+    }
     pub fn submit(&self, f: impl FnOnce(&mut Store) -> Result<()> + Send + 'static) {
         let _ = self.jobs.send(Box::new(f));
     }
@@ -449,7 +471,11 @@ impl Runtime {
 }
 pub fn scan() {
     let mut rt = state();
-    if !rt.permitted || rt.scan.is_some() {
+    if !rt.permitted {
+        return;
+    }
+    if rt.scan.is_some() {
+        rt.scan_again = true;
         return;
     }
     let control = Arc::new(ScanControl::default());
@@ -457,63 +483,92 @@ pub fn scan() {
     rt.visited = 0;
     rt.changed();
     let path = rt.dir.join("library.sqlite3");
-    rt.submit(move |db| {
-        let scan_result = (|| -> Result<ScanReport> {
-            let reader = Store::open_unconfigured(&path)?;
-            let mut cursor = reader.last_row()?;
-            db.scan(
-                || control.proceed(),
-                |r| {
-                    let new = reader.records_after(cursor).unwrap_or_default();
-                    let mut rt = state();
-                    rt.visited = r.visited;
-                    if !new.is_empty() && rt.permitted {
-                        let cat = Arc::make_mut(&mut rt.catalog);
-                        for (next, record) in new {
-                            cursor = next;
-                            cat.index.insert(record.id, cat.rows.len());
+    drop(rt);
+    scanner::start(
+        path,
+        control,
+        crate::probe_codec,
+        |visited, added| {
+            work(move |_| {
+                let mut rt = state();
+                rt.visited = visited;
+                if rt.permitted && !added.is_empty() {
+                    let cat = Arc::make_mut(&mut rt.catalog);
+                    let previous = cat.rows.len();
+                    for (_, record) in added {
+                        if let std::collections::hash_map::Entry::Vacant(entry) =
+                            cat.index.entry(record.id)
+                        {
+                            entry.insert(cat.rows.len());
                             cat.rows.push(record);
                         }
+                    }
+                    if cat.rows.len() != previous {
                         rt.catalog_version += 1;
                     }
-                    rt.changed();
-                },
-            )
-        })();
-        {
-            let mut rt = state();
-            rt.scan = None;
-            rt.changed();
-        }
-        let report = scan_result?;
-        reload(db)?;
-        let mut rt = state();
-        if !report.cancelled && rt.permitted {
-            rt.last_scan = now();
-            db.set("last_scan", &rt.last_scan)?;
-        }
-        rt.issues = report
-            .issues
-            .iter()
-            .map(|(p, reason)| {
-                let label = match *reason {
-                    "unsupported" => "不支持这种格式",
-                    "corrupt" => "文件已损坏",
-                    _ => "文件或目录不可读取",
-                };
-                format!("{} · {label}", p.display())
+                }
+                rt.changed();
+                Ok(())
             })
-            .collect();
-        rt.message(if report.cancelled {
-            "扫描已取消".into()
-        } else {
-            format!(
-                "扫描完成 · 新增 {}，更新 {}，缺失 {}，失败 {}",
-                report.added, report.updated, report.missing, report.failed
-            )
-        });
-        Ok(())
+        },
+        |result| {
+            work(move |db| {
+                let published = finish_scan(db, result);
+                let again = {
+                    let mut rt = state();
+                    rt.scan = None;
+                    rt.changed();
+                    std::mem::take(&mut rt.scan_again)
+                };
+                if again {
+                    scan();
+                }
+                published
+            })
+        },
+    );
+}
+fn finish_scan(db: &mut Store, result: Result<ScanReport>) -> Result<()> {
+    // A cancelled scan can commit its last batch after the permission callback.
+    if !state().permitted {
+        db.mark_storage_unavailable()?;
+    }
+    reload(db)?;
+    let report = result?;
+    if !report.cancelled && state().permitted {
+        let finished = now();
+        db.set("last_scan", &finished)?;
+        state().last_scan = finished;
+    }
+    let mut rt = state();
+    rt.issues = report
+        .issues
+        .iter()
+        .map(|(p, reason)| {
+            let label = match *reason {
+                "unsupported" => "不支持这种格式",
+                "corrupt" => "文件已损坏",
+                _ => "文件或目录不可读取",
+            };
+            format!("{} · {label}", p.display())
+        })
+        .collect();
+    rt.message(if report.cancelled {
+        "扫描已取消".into()
+    } else {
+        format!(
+            "扫描完成 · 新增 {}，更新 {}，缺失 {}，失败 {}",
+            report.added, report.updated, report.missing, report.failed
+        )
     });
+    Ok(())
+}
+pub fn cancel_scan() {
+    let mut rt = state();
+    rt.scan_again = false;
+    if let Some(s) = &rt.scan {
+        s.cancel();
+    }
 }
 pub fn permission(granted: bool, dark: bool, scale: f32, motion: bool) {
     let mut rt = state();
@@ -523,8 +578,11 @@ pub fn permission(granted: bool, dark: bool, scale: f32, motion: bool) {
     rt.dark = dark;
     rt.scale = scale;
     rt.reduce_motion = motion;
-    if !granted && let Some(s) = &rt.scan {
-        s.cancel();
+    if !granted {
+        rt.scan_again = false;
+        if let Some(s) = &rt.scan {
+            s.cancel();
+        }
     }
     let regain = !first && !previous && granted;
     let due = rt.prefs.startup && now() - rt.last_scan >= 600_000;

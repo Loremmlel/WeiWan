@@ -582,15 +582,8 @@ impl View {
                     }
                 });
         }
-        if ready && permitted && !self.restored.get() {
-            if let Some(item) = entry {
-                if cat.playable(item.track) {
-                    self.restored.set(true);
-                    self.call("restore", qv as i64);
-                }
-            } else {
-                self.restored.set(true);
-            }
+        if ready && permitted && !self.restored.replace(true) && entry.is_some() {
+            self.call("restore", qv as i64);
         }
     }
     fn load_lyrics(&self, r: &Record) {

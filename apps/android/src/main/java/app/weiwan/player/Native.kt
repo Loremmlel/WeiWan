@@ -5,6 +5,14 @@ internal object Native {
         System.loadLibrary("weiwan_android")
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var onCatalogChanged: (() -> Unit)? = null
+
+    // Rust publishes catalog changes on the database thread, including while the UI is absent.
+    fun catalogChanged() {
+        main.post { onCatalogChanged?.invoke() }
+    }
+
     private val codecs by lazy {
         android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
     }

@@ -19,6 +19,7 @@ export component FocusRing inherits Rectangle {
 export component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary;
+    in property <bool> on-toast;
     in property <bool> enabled: true;
     callback activated();
     accessible-role: button;
@@ -30,12 +31,12 @@ export component ActionButton inherits Rectangle {
     min-width: max(Theme.mobile ? Theme.sp-7 : 0px, caption.preferred-width + 2 * Theme.button-padding);
     Rectangle {
         width: root.width; height: Theme.button-height;
-        border-radius: Theme.r-sm; border-width: root.primary ? 0px : Theme.hairline;
+        border-radius: Theme.r-sm; border-width: root.primary || root.on-toast ? 0px : Theme.hairline;
         border-color: root.enabled ? Theme.rule-strong : Theme.rule;
-        background: root.primary ? (!root.enabled ? Theme.rule : hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
+        background: root.on-toast ? transparent : root.primary ? (!root.enabled ? Theme.rule : hit.pressed ? Theme.accent-pressed : hit.has-hover ? Theme.accent-hover : Theme.accent) :
                           (hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : transparent);
         caption := Label {
-            text: root.label; color: !root.enabled ? Theme.muted : root.primary ? Theme.on-accent : Theme.ink;
+            text: root.label; color: !root.enabled ? Theme.muted : root.on-toast ? (hit.pressed ? Theme.inverse-fg : Theme.toast-action) : root.primary ? Theme.on-accent : Theme.ink;
             horizontal-alignment: center; font-weight: Theme.fw-strong; font-size: Theme.button-font-size;
         }
         if keyboard.has-focus && Theme.keyboard-focus-visible: FocusRing { target-width: parent.width; target-height: parent.height; }

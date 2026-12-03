@@ -2,6 +2,7 @@
 mod actions;
 mod logic;
 mod runtime;
+mod scanner;
 mod view;
 use jni::{
     JNIEnv, JavaVM,
@@ -43,6 +44,15 @@ fn probe_codec(file: &mut weiwan_library::TrackFile) {
         Ok(name) if name.is_empty() => file.tags.status = FileStatus::Unsupported,
         Ok(name) => file.tags.codec = name,
         Err(_) => file.tags.status = FileStatus::Error,
+    }
+}
+
+fn notify_catalog_changed() {
+    if let Some((vm, bridge)) = PLATFORM.get()
+        && let Ok(mut env) = vm.attach_current_thread()
+        && let Err(e) = env.call_method(bridge, "catalogChanged", "()V", &[])
+    {
+        runtime::failure(&e.into());
     }
 }
 
@@ -111,6 +121,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_window(
     version: jlong,
     center: jint,
 ) -> jstring {
+    if !available() {
+        return std::ptr::null_mut();
+    }
     output(
         &env,
         runtime::mirror(version, center).and_then(|w| serde_json::to_string(&w).ok()),
@@ -123,6 +136,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_artwork(
     version: jlong,
     index: jint,
 ) -> jstring {
+    if !available() {
+        return std::ptr::null_mut();
+    }
     let art = (|| {
         let rt = state();
         if rt.version as i64 != version || !rt.permitted {
@@ -182,6 +198,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_step(
     auto: jboolean,
     ms: jlong,
 ) -> jint {
+    if !available() {
+        return -1;
+    }
     let mut rt = state();
     if rt.version != v as u64 || !rt.permitted {
         return -1;
@@ -214,6 +233,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_problem(
     i: jint,
     msg: JString,
 ) {
+    if !available() {
+        return;
+    }
     let mut rt = state();
     if rt.version as i64 != v {
         return;
@@ -240,7 +262,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_note(
     _: JObject,
     msg: JString,
 ) {
-    state().message(string(&mut env, &msg));
+    if available() {
+        state().message(string(&mut env, &msg));
+    }
 }
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_weiwan_player_Native_document(
@@ -249,6 +273,9 @@ pub extern "system" fn Java_app_weiwan_player_Native_document(
     action: JString,
     local: JString,
 ) {
+    if !available() {
+        return;
+    }
     let mut rt = state();
     rt.document = Some((string(&mut env, &action), string(&mut env, &local).into()));
     rt.changed();
@@ -324,7 +351,7 @@ fn android_main(app: AndroidApp) {
         }
         let back = std::mem::take(&mut rt.back);
         let doc = rt.document.take();
-        let event = rt.ui_event.take();
+        let events = std::mem::take(&mut rt.ui_events);
         drop(rt);
         if back {
             v.action("back", 0);
@@ -332,8 +359,11 @@ fn android_main(app: AndroidApp) {
         if let Some((kind, path)) = doc {
             v.document(&kind, &path);
         }
-        if let Some(event) = event {
-            v.action(&event, 0);
+        for event in events {
+            match event {
+                runtime::UiEvent::Action(name) => v.action(&name, 0),
+                runtime::UiEvent::Open(location) => v.open(location),
+            }
         }
         v.refresh();
     })

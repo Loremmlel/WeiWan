@@ -129,6 +129,7 @@ component Art inherits Rectangle {
 component Entry inherits Rectangle {
     in property <MobileRow> item;
     in property <bool> queue-line;
+    in property <bool> can-reorder: !queue-line && Phone.page == 11 && Phone.custom-order;
     height: item.kind == "section" ? 40px : (item.kind == "pick" || item.kind == "recommend") ? 56px : max(Theme.sp-8,Theme.fs-body + Theme.fs-secondary + Theme.sp-4);
     accessible-role: button;
     accessible-label: item.title;
@@ -233,7 +234,7 @@ component Entry inherits Rectangle {
             label: @tr("更多");
             activated => { Phone.act(root.queue-line ? "queue-menu" : "more",root.item.id); }
         }
-        if (root.queue-line || (Phone.page == 11 && Phone.custom-order)) && root.item.kind == "song":Rectangle {
+        if root.can-reorder && root.item.kind == "song":Rectangle {
             width: Theme.sp-7;
             height: self.width;
 
@@ -570,8 +571,14 @@ export component MobileWindow inherits Window {
     title: @tr("未完");
     background: Theme.paper;
     private property <bool> first-use:Phone.page < 5 && (!Phone.permitted || !Phone.has-roots);
+    private property <bool> has-navigation: Phone.page != 14 && Phone.page != 16;
+    private property <bool> has-mini-player: has-navigation && Phone.has-current;
+    private property <int> focus-layer: Phone.dialog != "" ? -4 : Phone.sheet != "" ? -3 : Phone.queue-open ? -2 : Phone.full ? -1 : Phone.page;
+    changed focus-layer => {
+        if root.focus-layer == 13 { search.focus(); } else { keys.focus(); }
+    }
     out property <int> columns:root.width >= 600px ? 3 : 2;
-    public function focus-search() { search.focus(); }
+    public function focus-search() { if root.focus-layer == 13 { search.focus(); } }
     public function top() { list.content-y = 0px; }
     public function scroll-at() -> length { return list.content-y; }
     public function restore-scroll(p: length) { list.content-y = p; }
@@ -928,7 +935,7 @@ export component MobileWindow inherits Window {
                         activated => { Phone.act("add-picked",0); }
                     }
                 }
-                if Phone.has-current && Phone.page != 14 && Phone.page != 16:Rectangle {
+                if root.has-mini-player:Rectangle {
                     height: Theme.sp-8;
 
                     Rectangle {
@@ -993,7 +1000,7 @@ export component MobileWindow inherits Window {
                         }
                     }
                 }
-                if Phone.page != 14 && Phone.page != 16:HorizontalLayout {
+                if root.has-navigation:HorizontalLayout {
                     height: Theme.sp-8;
                     for name[i] in [@tr("音乐库"), @tr("搜索"), @tr("歌单")]: Rectangle {
                         Rectangle {
@@ -1081,9 +1088,10 @@ export component MobileWindow inherits Window {
 
                             ListView {
                                 horizontal-scrollbar-policy: always-off;
-                                for row in Phone.queue: Entry {
+                                for row[i] in Phone.queue: Entry {
                                     item: row;
                                     queue-line: true;
+                                    can-reorder: i > 0;
                                 }
                             }
                         }
@@ -1196,7 +1204,8 @@ export component MobileWindow inherits Window {
             }
             if Phone.note != "":Rectangle {
                 x: Theme.sp-4;
-                y: parent.height - self.height - (Phone.full || Phone.page == 14 ? Theme.sp-3 : Theme.sp-8);
+                y: parent.height - self.height - (Phone.full || !root.has-navigation ? Theme.sp-3 :
+                    Theme.sp-2 + Theme.sp-8 + (root.has-mini-player ? Theme.sp-8 : 0px));
                 width: parent.width - 2 * self.x;
                 height: Theme.sp-7;
                 background: Theme.inverse-bg;
@@ -1216,6 +1225,7 @@ export component MobileWindow inherits Window {
 
                     if Phone.undoable:ActionButton {
                         label: @tr("撤销");
+                        on-toast: true;
                         activated => { Phone.act("undo",0); }
                     }
                 }
